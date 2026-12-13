@@ -58,7 +58,7 @@ jobs:
               --source "../source/${CHANGELOG_SOURCE}" \
               --project "${FEED_PROJECT}" --pillar "${FEED_PILLAR}" \
               --title "${FEED_TITLE}" --sha "${SOURCE_SHA}" --out . > /dev/null
-            git add -A
+            git add -- all.json index.json "${FEED_PILLAR}/${FEED_PROJECT}.json"
             if git diff --cached --quiet; then
               echo "no change to the public feed"
               exit 0

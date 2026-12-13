@@ -68,6 +68,11 @@ given (older generated project files in `<dir>` that are not among them are remo
 Each file carries a generation time: `generated_at` at the top of `index.json`,
 `_changelog.generated_at` in each feed. Internal `feed_url` values are relative paths.
 
+Internal mode refuses (exit 2, nothing written) when `--out` is, or is inside, a checkout of
+this repo: a directory counts if it or any ancestor holds `allowlist.json` together with
+`gen/changelog-gen.py`, or a `.git` whose config names `changelog-feed`. Internal text must
+never land in the public repo.
+
 Source rules (both modes): a regular UTF-8 file of at most 2 MB, no NUL bytes, not inside
 the output directory, no path part containing `connie` or `threadconnect`.
 

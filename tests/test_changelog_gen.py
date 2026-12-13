@@ -444,6 +444,29 @@ class TestInternal(Base):
                 self.assertNotEqual(self.run_int([spec], out).returncode, 0)
                 self.assertFalse(os.path.exists(out))
 
+    def test_internal_refuses_feed_checkout(self):
+        a = self.src(entry())
+        repo = os.path.join(self.tmp, "feedclone")
+        os.makedirs(os.path.join(repo, "gen"))
+        os.makedirs(os.path.join(repo, "sub"))
+        for rel in ("allowlist.json", os.path.join("gen", "changelog-gen.py")):
+            open(os.path.join(repo, rel), "w").close()
+        for out in (repo, os.path.join(repo, "sub"), os.path.join(repo, "sub", "new", "deeper")):
+            with self.subTest(out):
+                p = self.run_int(["onreb/x=" + a], out)
+                self.assertEqual(p.returncode, 2, p.stderr)
+                self.assertIn("public feed repo", p.stderr)
+                self.assertEqual(self.listing(repo), ["allowlist.json", os.path.join("gen", "changelog-gen.py")])
+        # a .git whose config names changelog-feed
+        repo2 = os.path.join(self.tmp, "gitclone")
+        os.makedirs(os.path.join(repo2, ".git"))
+        with open(os.path.join(repo2, ".git", "config"), "w") as f:
+            f.write('[remote "origin"]\n\turl = git@github.com:chrisberno/changelog-feed.git\n')
+        self.assertEqual(self.run_int(["onreb/x=" + a], os.path.join(repo2, "snap")).returncode, 2)
+        self.assertFalse(os.path.exists(os.path.join(repo2, "snap")))
+        # control: a normal out dir still works
+        self.assertEqual(self.run_int(["onreb/x=" + a], os.path.join(self.tmp, "normal")).returncode, 0)
+
     def test_internal_duplicate_ids_get_suffix(self):
         a = self.src(entry(title="Same", vis=None) + entry(title="Same", vis=None))
         out = os.path.join(self.tmp, "int")

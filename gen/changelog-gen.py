@@ -433,8 +433,50 @@ def run_public(args):
           % (len(files), ", ".join(sorted(files)), len(items), rel))
 
 
+def _git_config_names_feed(dot_git):
+    """True if the git config behind dot_git (a dir or a worktree file) names changelog-feed."""
+    try:
+        gitdir = dot_git
+        if os.path.isfile(dot_git):
+            with open(dot_git, encoding="utf-8", errors="replace") as f:
+                line = f.read().strip()
+            if not line.startswith("gitdir:"):
+                return False
+            gitdir = os.path.join(os.path.dirname(dot_git), line[len("gitdir:"):].strip())
+        cands = [os.path.join(gitdir, "config")]
+        cd = os.path.join(gitdir, "commondir")
+        if os.path.isfile(cd):
+            with open(cd, encoding="utf-8") as f:
+                cands.append(os.path.join(gitdir, f.read().strip(), "config"))
+        for c in cands:
+            if os.path.isfile(c):
+                with open(c, encoding="utf-8", errors="replace") as f:
+                    if "changelog-feed" in f.read():
+                        return True
+    except OSError:
+        pass
+    return False
+
+
+def inside_feed_checkout(path):
+    """True if path, or any ancestor, looks like a checkout of the public feed repo."""
+    d = os.path.realpath(path)
+    while True:
+        if (os.path.isfile(os.path.join(d, "allowlist.json"))
+                and os.path.isfile(os.path.join(d, "gen", "changelog-gen.py"))):
+            return True
+        if _git_config_names_feed(os.path.join(d, ".git")):
+            return True
+        parent = os.path.dirname(d)
+        if parent == d:
+            return False
+        d = parent
+
+
 def run_internal(args):
     allow = load_allowlist()
+    if inside_feed_checkout(args.out):
+        raise GenError("refused: internal output may not go into a checkout of the public feed repo")
     titles = {}
     for t in args.title or []:
         if "=" not in t:
