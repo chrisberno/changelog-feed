@@ -647,5 +647,74 @@ class TestAllowlistFile(unittest.TestCase):
             shutil.rmtree(out)
 
 
+class TestWarnings(Base):
+    """CL-9: a dated ## line that is not read as an entry says so on stderr."""
+    W1 = "## 2026-12-09 QA-CANARY-W1 title\n"
+    W2 = "## 2026-12-09 \u00b7 QA-CANARY-W2\n"
+    W3 = "## 2026-02-30 \u00b7 Fix QA-CANARY-W3 Thing\n"
+    PARSE = ("warning: headvroom: line %d looks like an entry heading (## and a date) but does not parse, "
+             "so it is left out of every feed. Needs: ## YYYY-MM-DD \u00b7 tag Title\n")
+    DATE = ("warning: headvroom: line %d has a date that is not a real calendar date, "
+            "so it is left out of every feed\n")
+
+    def both(self, text):
+        a = self.run_pub(text)
+        out2 = os.path.join(self.tmp, "int")
+        os.makedirs(out2, exist_ok=True)
+        b = subprocess.run([sys.executable, GEN, "--internal", "--out", out2, "--source",
+                            "onreb/headvroom=" + self.src(text)], capture_output=True, text=True)
+        return a, b
+
+    def test_w1_w2_w3_exact_line_and_no_canary(self):
+        for bad, msg in ((self.W1, self.PARSE), (self.W2, self.PARSE), (self.W3, self.DATE)):
+            text = entry(title="Keep") + bad
+            for p in self.both(text):
+                self.assertEqual(p.returncode, 0, p.stderr)
+                self.assertEqual(p.stderr, msg % 4, p.stderr)
+                self.assertNotIn("QA-CANARY", p.stdout + p.stderr)
+
+    def test_output_identical_to_file_without_heading(self):
+        with_bad = entry(title="Keep") + self.W1 + "**What changed:** hidden\n"
+        without = entry(title="Keep")
+        a = self.run_pub(with_bad)
+        feed_a = self.read(os.path.join(self.out, "onreb", "headvroom.json"))
+        shutil.rmtree(self.out)
+        os.mkdir(self.out)
+        b = self.run_pub(without)
+        feed_b = self.read(os.path.join(self.out, "onreb", "headvroom.json"))
+        self.assertEqual(a.returncode, b.returncode)
+        self.assertEqual(a.stdout, b.stdout)
+        self.assertEqual(json.loads(feed_a)["items"], json.loads(feed_b)["items"])
+        self.assertNotIn("QA-CANARY", feed_a)
+
+    def test_only_bad_heading_public_warns_then_refuses(self):
+        p = self.run_pub(self.W1)
+        self.assertEqual(p.returncode, 2)
+        self.assertIn("warning: headvroom: line 1 looks like", p.stderr)
+        self.assertIn("no entries at all", p.stderr)
+        self.assertNotIn("QA-CANARY", p.stdout + p.stderr)
+
+    def test_fence_and_comment_do_not_warn(self):
+        text = entry() + "```\n" + self.W1 + "```\n<!--\n" + self.W1 + "-->\n"
+        for p in self.both(text):
+            self.assertEqual(p.stderr, "")
+
+    def test_valid_entry_after_bad_heading_is_published(self):
+        p = self.run_pub(self.W1 + entry(title="After"))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        feed = json.loads(self.read(os.path.join(self.out, "onreb", "headvroom.json")))
+        self.assertEqual([i["title"] for i in feed["items"]], ["After"])
+
+    def test_valid_headings_do_not_warn(self):
+        for p in self.both("## 2026-12-09 \u00b7 Fix Valid heading\n**Visibility:** public\n**What changed:** x\n"):
+            self.assertEqual(p.stderr, "")
+
+    def test_sample_fixture_is_silent(self):
+        p = subprocess.run([sys.executable, GEN, "--source", os.path.join(ROOT, "tests", "fixtures", "sample-headvroom.md"),
+                            "--project", "sample", "--pillar", "onreb", "--title", "Sample", "--sha", SHA,
+                            "--out", self.out], capture_output=True, text=True)
+        self.assertEqual(p.stderr, "")
+
+
 if __name__ == "__main__":
     unittest.main()

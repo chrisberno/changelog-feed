@@ -37,6 +37,7 @@ MAX_SOURCE_BYTES = 2 * 1024 * 1024
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
 SHA_RE = re.compile(r"^[0-9a-f]{7,64}$")
 HEADING_RE = re.compile(r"^## (\d{4}-\d{2}-\d{2}) · (\S+) (\S.*)$")
+DATED_H2_RE = re.compile(r"^## \d{4}-\d{2}-\d{2}")
 LINK_RE = re.compile(r"^🔗 \[[^\]]*\]\((\S+)\)$")
 FORBIDDEN_NAMES = ("connie", "threadconnect")
 
@@ -165,10 +166,17 @@ def parse_entries(text, label):
                 try:
                     datetime.date.fromisoformat(date)
                 except ValueError:
+                    # Warn with the slug and line number only; never the heading text.
+                    sys.stderr.write("warning: %s: line %d has a date that is not a real calendar date, "
+                                     "so it is left out of every feed\n" % (label, lineno))
                     continue
                 cur = {"date": date, "tag": tag, "title": title.strip(),
                        "fields": {}, "vis_lines": [], "link": None, "line": lineno}
                 entries.append(cur)
+            elif DATED_H2_RE.match(line):
+                sys.stderr.write("warning: %s: line %d looks like an entry heading (## and a date) but does not "
+                                 "parse, so it is left out of every feed. Needs: ## YYYY-MM-DD \u00b7 tag Title\n"
+                                 % (label, lineno))
             continue
         if cur is None:
             continue

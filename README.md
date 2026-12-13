@@ -40,6 +40,10 @@ public only with the exact line `**Visibility:** public`. No line, any other
 spelling, or two Visibility lines means internal. A link is kept only if it is
 `https` on a host in `allowlist.json` `link_hosts`.
 
+A line that starts `## ` and a date but does not parse as an entry (no tag, or a date
+that is not real) is left out and reported on stderr as `warning: <slug>: line <N> ...`.
+The exit code does not change and the heading text is never printed.
+
 ## The two command lines
 
 Public mode (one source, run inside a checkout of this repo):
