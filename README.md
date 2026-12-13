@@ -86,6 +86,15 @@ Refusals (exit 2, nothing written, last good feed kept):
 - public mode: any key outside the allowlist, denylisted text, or `<script`, `javascript:`,
   `data:text/html` (any case) in public text
 
+- the HTML refusal also matches `vbscript:`, and it ignores case, Unicode compatibility forms
+  (NFKC), whitespace, control characters and zero-width characters, so `java<TAB>script:` and
+  `data: text/html` are refused. The published text itself is not changed.
+
+Trust boundary: the generator trusts its command-line arguments (the workflow sets them). The
+symlink checks cover the source file itself and everything at or below the output directory.
+A symlink above the output directory, or in the directories leading to the source, is the
+operator's choice of location and is not refused.
+
 Feed text is plain text, not HTML. Anything that shows it must render it as text, never as markup.
 
 Source rules (both modes): a regular UTF-8 file of at most 2 MB, no NUL bytes, not inside

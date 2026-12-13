@@ -594,6 +594,39 @@ class TestHardening(Base):
         self.assertEqual(self.run_pub(txt).returncode, 0)
         self.assertEqual(self.items()[0]["content_text"], "a <b>bold</b> & <img src=x onerror=alert(1)> text")
 
+    # Round 3: whitespace, control and zero-width variants of the HTML refusal
+    def test_h6_html_refusal_survives_whitespace_and_zero_width(self):
+        variants = [
+            "java\tscript:alert(1)", "java\x0bscript:x", "java\u2028script:x", "java\x85script:x", "java script:x", "j\u200bavascript:x",
+            "javascript\u200b:x", "JAVA\u2060SCRIPT:x", "javascript :x", "java\x01script:x",
+            "vbscript:x", "vb\tscript:x", "VBScript:x",
+            "data: text/html,x", "data:\ttext/html", "data:\x0ctext/html", "data:\u2028text/html", "da\u200bta:text/html",
+            "data:text\u200b/html", "DATA : TEXT / HTML",
+            "< script>x", "<\tscript>", "<scr\u200bipt>", "\uff1cscript>",  # fullwidth <
+            "\uff4aavascript:x",  # fullwidth j
+        ]
+        for n, bad in enumerate(variants):
+            for where, txt in (("text", entry(what=bad)), ("title", entry(title="T " + bad, what="ok")),
+                               ("problem", entry(what="ok", extra=["**Problem:** " + bad]))):
+                with self.subTest((bad, where)):
+                    out = os.path.join(self.tmp, "v_%d_%s" % (n, where))
+                    os.mkdir(out)
+                    p = self.run_pub(txt, out=out)
+                    self.assertEqual(p.returncode, 2, p.stderr)
+                    self.assertEqual(self.listing(out), [])
+
+    def test_h6_real_newline_splits_the_line_and_second_part_is_dropped(self):
+        txt = entry(what="java") .replace("**What changed:** java", "**What changed:** java\nscript:x")
+        self.assertEqual(self.run_pub(txt).returncode, 0)
+        self.assertEqual(self.items()[0]["content_text"], "java")
+        self.assertNotIn("script", self.all_text())
+
+    def test_h6_ordinary_prose_still_passes_and_text_unchanged(self):
+        prose = "The javascript runtime and the data model work; a script runs. Use data from text and html."
+        self.assertEqual(self.run_pub(entry(what=prose)).returncode, 0)
+        self.assertEqual(self.items()[0]["content_text"], prose)
+        self.assertEqual(cg.html_compare_copy("Java\tScript :\u200b"), "javascript:")
+
 
 class TestAllowlistFile(unittest.TestCase):
     def test_allowlist_contents(self):

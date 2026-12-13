@@ -62,7 +62,14 @@ DENYLIST = [
 DENY_RES = [re.compile(p, re.IGNORECASE) for p in DENYLIST]
 
 # Raw HTML or script-ish text refused in public text (feed text is plain text).
-HTML_DENY_RES = [re.compile(p, re.IGNORECASE) for p in (r"<script", r"javascript:", r"data:text/html")]
+HTML_DENY_RES = [re.compile(p) for p in (r"<script", r"javascript:", r"vbscript:", r"data:text/html")]
+
+
+def html_compare_copy(text):
+    """Comparison copy for the HTML refusal: NFKC, lower case, and no whitespace,
+    control (Cc) or format (Cf, zero-width) characters. Never published."""
+    t = unicodedata.normalize("NFKC", text).lower()
+    return "".join(c for c in t if not c.isspace() and unicodedata.category(c) not in ("Cc", "Cf"))
 
 
 class GenError(Exception):
@@ -368,8 +375,9 @@ def validate_public(files, allow):
             for n, rx in enumerate(DENY_RES):
                 if rx.search(s):
                     errors.append("%s: text matches denylist rule %d" % (rel, n + 1))
+            cmp_copy = html_compare_copy(s)
             for n, rx in enumerate(HTML_DENY_RES):
-                if rx.search(s):
+                if rx.search(cmp_copy):
                     errors.append("%s: text matches html rule %d" % (rel, n + 1))
     names = []
     for rel, obj in files.items():
