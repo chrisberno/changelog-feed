@@ -281,16 +281,15 @@ class TestRefusals(Base):
         self.assertFalse(os.path.exists(os.path.join(self.tmp, "nope")))
 
     def test_empty_and_only_mark(self):
-        self.assertEqual(self.run_pub("").returncode, 0)
-        self.assertEqual(self.items(), [])
-        self.assertEqual(self.run_pub("**Visibility:** public\n").returncode, 0)
-        self.assertEqual(self.items(), [])
+        # Hardening H4: a source with no entries at all is refused (see TestHardening).
+        self.assert_refused(self.run_pub(""), [])
+        self.assert_refused(self.run_pub("**Visibility:** public\n"), [])
         self.assertEqual(self.run_pub("## 2026-01-01 · New T\n**Visibility:** public\n").returncode, 0)
         self.assertEqual(len(self.items()), 1)
 
     def test_bad_date_heading_ignored(self):
-        self.assertEqual(self.run_pub(entry(date="2026-13-45")).returncode, 0)
-        self.assertEqual(self.items(), [])
+        # Hardening H4: a bad-date heading leaves zero entries, so the run is refused.
+        self.assert_refused(self.run_pub(entry(date="2026-13-45")), [])
 
     def test_validate_public_unit(self):
         feed = {"version": cg.FEED_VERSION, "title": "t", "home_page_url": "h", "feed_url": "f",
@@ -473,6 +472,127 @@ class TestInternal(Base):
         self.assertEqual(self.run_int(["onreb/x=" + a], out).returncode, 0)
         self.assertEqual([i["id"] for i in self.load("onreb/x.json", out)["items"]],
                          ["x:2026-01-01:same", "x:2026-01-01:same-2"])
+
+
+class TestHardening(Base):
+    def run_int(self, specs, out):
+        cmd = [sys.executable, GEN, "--internal", "--out", out]
+        for sp in specs:
+            cmd += ["--source", sp]
+        return subprocess.run(cmd, capture_output=True, text=True)
+
+    # H1 symlinks in the output
+    def test_h1_symlinked_pillar_dir_refused_public(self):
+        outside = os.path.join(self.tmp, "outside")
+        os.mkdir(outside)
+        os.symlink(outside, os.path.join(self.out, "onreb"))
+        p = self.run_pub(entry())
+        self.assertEqual(p.returncode, 2, p.stderr)
+        self.assertEqual(os.listdir(outside), [])
+        self.assertEqual([f for f in os.listdir(self.out)], ["onreb"])
+
+    def test_h1_symlinked_pillar_dir_other_pillar_refused(self):
+        outside = os.path.join(self.tmp, "outside")
+        os.mkdir(outside)
+        os.symlink(outside, os.path.join(self.out, "dev"))
+        p = self.run_pub(entry(), pillar="onreb")
+        self.assertEqual(p.returncode, 2, p.stderr)
+        self.assertEqual(os.listdir(outside), [])
+        self.assertFalse(os.path.exists(os.path.join(self.out, "all.json")))
+
+    def test_h1_symlinked_target_file_and_all_json_refused(self):
+        outside = os.path.join(self.tmp, "victim.json")
+        with open(outside, "w") as f:
+            f.write("ORIGINAL")
+        os.symlink(outside, os.path.join(self.out, "all.json"))
+        p = self.run_pub(entry())
+        self.assertEqual(p.returncode, 2, p.stderr)
+        self.assertEqual(self.read(outside), "ORIGINAL")
+        self.assertFalse(os.path.exists(os.path.join(self.out, "onreb")))
+
+    def test_h1_symlinked_output_dir_refused(self):
+        link = os.path.join(self.tmp, "linkout")
+        os.symlink(self.out, link)
+        p = self.run_pub(entry(), out=link)
+        self.assertEqual(p.returncode, 2, p.stderr)
+        self.assertEqual(self.listing(), [])
+
+    def test_h1_symlinked_pillar_refused_internal(self):
+        outside = os.path.join(self.tmp, "outside")
+        os.mkdir(outside)
+        out = os.path.join(self.tmp, "int")
+        os.mkdir(out)
+        os.symlink(outside, os.path.join(out, "onreb"))
+        p = self.run_int(["onreb/x=" + self.src(entry())], out)
+        self.assertEqual(p.returncode, 2, p.stderr)
+        self.assertEqual(os.listdir(outside), [])
+        self.assertEqual(os.listdir(out), ["onreb"])
+
+    # H2 symlink source
+    def test_h2_symlink_source_refused_both_modes(self):
+        real = self.src(entry())
+        link = os.path.join(self.tmp, "link.md")
+        os.symlink(real, link)
+        self.assert_refused(self.run_pub(path=link), [])
+        out = os.path.join(self.tmp, "int")
+        self.assertEqual(self.run_int(["onreb/x=" + link], out).returncode, 2)
+        self.assertFalse(os.path.exists(out))
+        self.assertEqual(self.run_pub(path=real).returncode, 0)  # control
+
+    # H3 length caps
+    def test_h3_length_caps(self):
+        self.assertEqual(ALLOW["caps"], {"title": 200, "tag": 40, "text": 4000})
+        ok = [entry(title="t" * 200), entry(tag="g" * 40), entry(what="w" * 4000),
+              entry(what=None, extra=["**Problem:** " + "p" * 4000, "**Shipped:** " + "s" * 4000])]
+        for n, txt in enumerate(ok):
+            with self.subTest(("ok", n)):
+                self.assertEqual(self.run_pub(txt).returncode, 0)
+        too_long = {"title": entry(title="t" * 201), "tag": entry(tag="g" * 41),
+                    "text": entry(what="w" * 4001),
+                    "problem": entry(extra=["**Problem:** " + "p" * 4001]),
+                    "shipped": entry(extra=["**Shipped:** " + "s" * 4001])}
+        for name, txt in too_long.items():
+            with self.subTest(name):
+                out = os.path.join(self.tmp, "c_" + name)
+                os.mkdir(out)
+                p = self.run_pub(txt, out=out)
+                self.assertEqual(p.returncode, 2, p.stderr)
+                self.assertEqual(self.listing(out), [])
+
+    # H4 no entries at all
+    def test_h4_empty_source_keeps_last_good_feed(self):
+        self.assertEqual(self.run_pub(entry(what="PUBLIC-OK")).returncode, 0)
+        before = self.all_text()
+        files = self.listing()
+        for txt in ("", "\n\n", "just prose, no headings\n", "# Title only\n"):
+            with self.subTest(txt):
+                self.assert_refused(self.run_pub(txt), files)
+                self.assertEqual(self.all_text(), before)
+
+    def test_h4_entries_but_none_public_is_a_retraction(self):
+        self.assertEqual(self.run_pub(entry(what="PUBLIC-OK")).returncode, 0)
+        p = self.run_pub(entry(what="PUBLIC-OK", vis=None))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(self.items(), [])
+
+    # H5 raw HTML
+    def test_h5_raw_html_refused(self):
+        for bad in ("a <script>x</script>", "a <SCRIPT src=x>", "go javascript:alert(1)", "JavaScript:x",
+                    "data:text/html;base64,AAA", "DATA:TEXT/HTML,x"):
+            with self.subTest(bad):
+                for txt in (entry(what=bad), entry(title="T " + bad, what="ok"),
+                            entry(what="ok", extra=["**Problem:** " + bad])):
+                    out = os.path.join(self.tmp, "h_%d" % abs(hash((bad, txt))))
+                    os.mkdir(out)
+                    p = self.run_pub(txt, out=out)
+                    self.assertEqual(p.returncode, 2, p.stderr)
+                    self.assertEqual(self.listing(out), [])
+                    self.assertNotIn(bad, p.stdout + p.stderr)
+
+    def test_h5_other_text_passes_verbatim(self):
+        txt = entry(what="a <b>bold</b> & <img src=x onerror=alert(1)> text")
+        self.assertEqual(self.run_pub(txt).returncode, 0)
+        self.assertEqual(self.items()[0]["content_text"], "a <b>bold</b> & <img src=x onerror=alert(1)> text")
 
 
 class TestAllowlistFile(unittest.TestCase):

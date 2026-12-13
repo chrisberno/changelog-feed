@@ -73,6 +73,21 @@ this repo: a directory counts if it or any ancestor holds `allowlist.json` toget
 `gen/changelog-gen.py`, or a `.git` whose config names `changelog-feed`. Internal text must
 never land in the public repo.
 
+Refusals (exit 2, nothing written, last good feed kept):
+- project or pillar naming `connie` or `threadconnect`, or not a lowercase slug
+- a source that is a symlink, missing, not UTF-8, over 2 MB, or has NUL bytes
+- an output directory, pillar directory or target file that is or passes through a symlink,
+  or any write path that resolves outside the output directory
+- public mode: a source with no entries at all (an empty or entry-less file would otherwise
+  empty the feed). A source with entries but none public still writes an empty project feed;
+  that is how an entry is retracted
+- public mode: caps from `allowlist.json` `caps`: title 200, tag 40, any text field
+  (`content_text`, problem, shipped) 4000 characters
+- public mode: any key outside the allowlist, denylisted text, or `<script`, `javascript:`,
+  `data:text/html` (any case) in public text
+
+Feed text is plain text, not HTML. Anything that shows it must render it as text, never as markup.
+
 Source rules (both modes): a regular UTF-8 file of at most 2 MB, no NUL bytes, not inside
 the output directory, no path part containing `connie` or `threadconnect`.
 

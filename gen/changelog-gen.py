@@ -61,6 +61,9 @@ DENYLIST = [
 ]
 DENY_RES = [re.compile(p, re.IGNORECASE) for p in DENYLIST]
 
+# Raw HTML or script-ish text refused in public text (feed text is plain text).
+HTML_DENY_RES = [re.compile(p, re.IGNORECASE) for p in (r"<script", r"javascript:", r"data:text/html")]
+
 
 class GenError(Exception):
     """A refusal. The message never contains source text."""
@@ -89,6 +92,8 @@ def read_source(path, out_dir=None):
         for bad in FORBIDDEN_NAMES:
             if bad in p:
                 raise GenError("refused: source path may not contain a Connie or ThreadConnect name")
+    if os.path.islink(path):
+        raise GenError("refused: source may not be a symlink")
     if not os.path.isfile(path):
         raise GenError("refused: source is not a readable regular file")
     real = os.path.realpath(path)
@@ -328,6 +333,7 @@ def validate_public(files, allow):
     errors = []
     feed_allowed = set(allow["feed_keys"])
     item_allowed = set(allow["item_keys"])
+    caps = allow.get("caps", {})
     for rel, obj in files.items():
         if rel == "index.json":
             _flat_keys(obj, set(allow["index_keys"]), rel, errors)
@@ -343,6 +349,18 @@ def validate_public(files, allow):
                 for k in ("title", "content_text"):
                     if not isinstance(it.get(k), str):
                         errors.append("%s item %d: %s is not a string" % (rel, n, k))
+                for k, cap in (("title", caps.get("title")), ("content_text", caps.get("text"))):
+                    v = it.get(k)
+                    if cap and isinstance(v, str) and len(v) > cap:
+                        errors.append("%s item %d: %s is longer than %d characters" % (rel, n, k, cap))
+                tag_cap = caps.get("tag")
+                for t in it.get("tags", []) or []:
+                    if tag_cap and isinstance(t, str) and len(t) > tag_cap:
+                        errors.append("%s item %d: a tag is longer than %d characters" % (rel, n, tag_cap))
+                for k in ("problem", "shipped"):
+                    v = (it.get("_changelog") or {}).get(k)
+                    if caps.get("text") and isinstance(v, str) and len(v) > caps["text"]:
+                        errors.append("%s item %d: %s is longer than %d characters" % (rel, n, k, caps["text"]))
             ids = [it.get("id") for it in obj.get("items", [])]
             if len(ids) != len(set(ids)):
                 errors.append("%s: duplicate item ids" % rel)
@@ -350,6 +368,9 @@ def validate_public(files, allow):
             for n, rx in enumerate(DENY_RES):
                 if rx.search(s):
                     errors.append("%s: text matches denylist rule %d" % (rel, n + 1))
+            for n, rx in enumerate(HTML_DENY_RES):
+                if rx.search(s):
+                    errors.append("%s: text matches html rule %d" % (rel, n + 1))
     names = []
     for rel, obj in files.items():
         if rel != "index.json":
@@ -384,17 +405,40 @@ def write_files(out_dir, files, remove=()):
             pass
 
 
+def check_output_paths(out_dir, rels):
+    """Refuse if the output dir, a pillar dir or a target file is or passes through a
+    symlink, or if a resolved write path is not inside the resolved output dir."""
+    if os.path.islink(out_dir):
+        raise GenError("refused: the output directory is a symlink")
+    real_out = os.path.realpath(out_dir)
+    for rel in rels:
+        cur = out_dir
+        for part in rel.split("/"):
+            cur = os.path.join(cur, part)
+            if os.path.islink(cur):
+                raise GenError("refused: an output path is or passes through a symlink")
+        real = os.path.realpath(os.path.join(out_dir, rel))
+        if not real.startswith(real_out + os.sep):
+            raise GenError("refused: an output path resolves outside the output directory")
+
+
 def existing_project_feeds(out_dir):
     """Every project feed file already present: {relpath: object}."""
     found = {}
     for pillar in sorted(os.listdir(out_dir)):
         d = os.path.join(out_dir, pillar)
-        if pillar.startswith(".") or not os.path.isdir(d) or not SLUG_RE.match(pillar):
+        if pillar.startswith(".") or not SLUG_RE.match(pillar):
+            continue
+        if os.path.islink(d):
+            raise GenError("refused: a pillar directory in the output is a symlink")
+        if not os.path.isdir(d):
             continue
         for name in sorted(os.listdir(d)):
             if not name.endswith(".json"):
                 continue
             path = os.path.join(d, name)
+            if os.path.islink(path):
+                raise GenError("refused: a project file in the output is a symlink")
             try:
                 with open(path, encoding="utf-8") as f:
                     obj = json.load(f)
@@ -417,6 +461,8 @@ def run_public(args):
         raise GenError("refused: --out must be an existing directory (a checkout of the feed repo)")
     text = read_source(args.source[0], args.out)
     entries = parse_entries(text, args.project)
+    if not entries:
+        raise GenError("refused: the source has no entries at all; the last good feed is kept")
     items = build_items(entries, args.project, False, set(allow["link_hosts"]))
     rel = "%s/%s.json" % (args.pillar, args.project)
     feeds = existing_project_feeds(args.out)
@@ -428,6 +474,7 @@ def run_public(args):
     errors = validate_public(files, allow)
     if errors:
         raise GenError("validate_public failed, nothing written:\n  " + "\n  ".join(errors))
+    check_output_paths(args.out, list(files))
     write_files(args.out, {k: dumps(v) for k, v in files.items()})
     print("wrote %d file(s): %s (%d public item(s) in %s)"
           % (len(files), ", ".join(sorted(files)), len(items), rel))
@@ -509,6 +556,7 @@ def run_internal(args):
     stale = []
     if os.path.isdir(args.out):
         stale = [k for k in existing_project_feeds(args.out) if k not in feeds]
+    check_output_paths(args.out, list(files) + stale)
     write_files(args.out, {k: dumps(v) for k, v in files.items()}, stale)
     print("wrote %d file(s): %s" % (len(files), ", ".join(sorted(files))))
 

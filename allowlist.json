@@ -35,5 +35,10 @@
   "link_hosts": [
     "headvroom.com",
     "www.headvroom.com"
-  ]
+  ],
+  "caps": {
+    "title": 200,
+    "tag": 40,
+    "text": 4000
+  }
 }
