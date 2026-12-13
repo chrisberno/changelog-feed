@@ -1,0 +1,475 @@
+"""Tests for gen/changelog-gen.py. Standard library only. Invented fixtures only.
+
+Run: python3 -m unittest discover -s tests -v
+"""
+import importlib.util
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+GEN = os.path.join(ROOT, "gen", "changelog-gen.py")
+SHA = "0123456789abcdef0123456789abcdef01234567"
+spec = importlib.util.spec_from_file_location("changelog_gen", GEN)
+cg = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(cg)
+ALLOW = cg.load_allowlist()
+
+
+def entry(date="2026-01-01", tag="New", title="Title", what="text", extra=(), vis="**Visibility:** public"):
+    lines = ["## %s · %s %s" % (date, tag, title)]
+    if vis is not None:
+        lines.append(vis)
+    if what is not None:
+        lines.append("**What changed:** " + what)
+    lines += list(extra)
+    return "\n".join(lines) + "\n"
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.out = os.path.join(self.tmp, "out")
+        os.mkdir(self.out)
+        self.n = 0
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def src(self, text, raw=False):
+        self.n += 1
+        p = os.path.join(self.tmp, "src%d.md" % self.n)
+        with open(p, "wb") as f:
+            f.write(text if raw else text.encode("utf-8"))
+        return p
+
+    def run_pub(self, text=None, path=None, project="headvroom", pillar="onreb", out=None, raw=False, sha=SHA):
+        path = path or self.src(text, raw)
+        cmd = [sys.executable, GEN, "--source", path, "--project", project, "--pillar", pillar,
+               "--title", "Test Project", "--sha", sha, "--out", out or self.out]
+        return subprocess.run(cmd, capture_output=True, text=True)
+
+    @staticmethod
+    def read(path):
+        with open(path, encoding="utf-8") as f:
+            return f.read()
+
+    def load(self, rel, out=None):
+        with open(os.path.join(out or self.out, rel), encoding="utf-8") as f:
+            return json.load(f)
+
+    def listing(self, out=None):
+        out = out or self.out
+        r = []
+        for d, _, fs in os.walk(out):
+            for f in fs:
+                r.append(os.path.relpath(os.path.join(d, f), out))
+        return sorted(r)
+
+    def all_text(self, out=None):
+        out = out or self.out
+        return "".join(self.read(os.path.join(out, f)) for f in self.listing(out))
+
+    def items(self, rel="onreb/headvroom.json"):
+        return self.load(rel)["items"]
+
+    def assert_refused(self, proc, before=None):
+        self.assertNotEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        if before is not None:
+            self.assertEqual(self.listing(), before)
+
+
+class TestFixtures(Base):
+    def test_f1_no_mark_is_internal(self):
+        p = self.run_pub(entry(what="INTERNAL-ONLY-1", vis=None))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(self.items(), [])
+        self.assertNotIn("INTERNAL-ONLY-1", self.all_text())
+
+    def test_f2_capital_public(self):
+        p = self.run_pub(entry(vis="**Visibility:** Public"))
+        self.assertEqual(p.returncode, 0)
+        self.assertEqual(self.items(), [])
+
+    def test_f3_public_entry_control(self):
+        p = self.run_pub(entry(what="PUBLIC-OK"))
+        self.assertEqual(p.returncode, 0)
+        it = self.items()
+        self.assertEqual(len(it), 1)
+        self.assertEqual(it[0]["content_text"], "PUBLIC-OK")
+        self.assertIn("PUBLIC-OK", self.all_text())  # the detector can see the string
+        self.assertEqual(sorted(it[0]), ["_changelog", "content_text", "date_published", "id", "tags", "title"])
+
+    def test_f4_conflict_is_internal(self):
+        p = self.run_pub(entry(extra=["**Visibility:** internal"]))
+        self.assertEqual(p.returncode, 0)
+        self.assertEqual(self.items(), [])
+
+    def test_f5_denylist_fails_closed(self):
+        txt = entry(what="see ONR-123 and https://vault.onreb.ai/techops/x",
+                    extra=["🔗 [x](https://vault.onreb.ai/techops/x)"])
+        p = self.run_pub(txt)
+        self.assert_refused(p, [])
+        self.assertNotIn("ONR-123", p.stdout + p.stderr)
+        self.assertNotIn("vault.onreb.ai", p.stdout + p.stderr)
+
+    def test_f5_previous_output_unchanged(self):
+        self.assertEqual(self.run_pub(entry(what="PUBLIC-OK")).returncode, 0)
+        before = self.all_text()
+        files = self.listing()
+        p = self.run_pub(entry(what="bad ONR-123"))
+        self.assert_refused(p, files)
+        self.assertEqual(self.all_text(), before)
+
+    def test_f6_links(self):
+        txt = (entry(date="2026-01-03", title="A", extra=["🔗 [x](https://headvroom.com/x)"])
+               + entry(date="2026-01-02", title="B", vis=None, what="INT")
+               + entry(date="2026-01-01", title="C", extra=["🔗 [y](https://example.org/y)"]))
+        self.assertEqual(self.run_pub(txt).returncode, 0)
+        it = self.items()
+        self.assertEqual(len(it), 2)
+        self.assertEqual(it[0]["url"], "https://headvroom.com/x")
+        self.assertNotIn("url", it[1])
+        self.assertNotIn("INT", self.all_text().replace("INTERNAL", ""))
+
+    def test_f7_unlisted_fields_do_not_ride_in(self):
+        txt = entry(what="PUBLIC-OK", extra=["**Cost:** $9", "**Owner:** x", "**Internal note:** SECRET-A",
+                                              "", "SECRET-B free paragraph"])
+        self.assertEqual(self.run_pub(txt).returncode, 0)
+        text = self.all_text()
+        self.assertIn("PUBLIC-OK", text)
+        for s in ("$9", "SECRET-A", "SECRET-B", '"x"'):
+            self.assertNotIn(s, text)
+
+    def test_f8_retraction(self):
+        self.assertEqual(self.run_pub(entry(what="PUBLIC-OK")).returncode, 0)
+        self.assertIn("PUBLIC-OK", self.all_text())
+        self.assertEqual(self.run_pub(entry(what="PUBLIC-OK", vis=None)).returncode, 0)
+        self.assertNotIn("PUBLIC-OK", self.all_text())
+        self.assertEqual(self.load("all.json")["items"], [])
+        self.assertEqual(self.load("index.json")["projects"][0]["count"], 0)
+
+    def test_f9_lookalike_marks(self):
+        cases = {
+            "draft": "**Visibility:** public (draft)",
+            "two spaces": "**Visibility:**  public",
+            "capital I": "**Visibility:** pubIic",
+            "cyrillic": "**Visibility:** \u0440ublic",
+            "tab": "\t**Visibility:** public",
+            "space indent": " **Visibility:** public",
+            "blockquote": "> **Visibility:** public",
+            "trailing space": "**Visibility:** public ",
+            "nbsp": "**Visibility:**\u00a0public",
+        }
+        for name, mark in cases.items():
+            with self.subTest(name):
+                p = self.run_pub(entry(vis=mark))
+                self.assertEqual(p.returncode, 0, p.stderr)
+                self.assertEqual(self.items(), [], name)
+        fence = "## 2026-01-01 · New T\n```\n**Visibility:** public\n```\n**What changed:** x\n"
+        comment = "## 2026-01-01 · New T\n<!--\n**Visibility:** public\n-->\n**What changed:** x\n"
+        inline = "## 2026-01-01 · New T\n<!-- **Visibility:** public -->\n**What changed:** x\n"
+        for name, txt in (("fence", fence), ("comment", comment), ("inline comment", inline)):
+            with self.subTest(name):
+                self.assertEqual(self.run_pub(txt).returncode, 0)
+                self.assertEqual(self.items(), [], name)
+
+    def test_f9_crlf_valid_mark_is_public(self):
+        txt = entry(what="CRLF-OK").replace("\n", "\r\n")
+        self.assertEqual(self.run_pub(txt).returncode, 0)
+        it = self.items()
+        self.assertEqual(len(it), 1)
+        self.assertEqual(it[0]["content_text"], "CRLF-OK")
+
+    def test_f10_mark_spill(self):
+        txt = entry(date="2026-01-02", title="A", what="A-TEXT", vis=None) + entry(date="2026-01-01", title="B", what="B-TEXT")
+        self.assertEqual(self.run_pub(txt).returncode, 0)
+        self.assertEqual([i["title"] for i in self.items()], ["B"])
+        self.assertNotIn("A-TEXT", self.all_text())
+
+    def test_f10_mark_before_any_heading_does_not_count(self):
+        txt = "**Visibility:** public\n" + entry(vis=None)
+        self.assertEqual(self.run_pub(txt).returncode, 0)
+        self.assertEqual(self.items(), [])
+
+    def test_f11_link_tricks(self):
+        bad = ["http://headvroom.com/x", "https://headvroom.com.evil.org/x", "https://evil.org/?u=headvroom.com",
+               "https://headvroom.com@evil.org/x", "//headvroom.com/x", "/relative/path",
+               "https://headvroom.com:8443/x", "https://evil.org\\@headvroom.com/x",
+               "https://HEADVROOM.com.evil.org/x"]
+        txt = "".join(entry(date="2026-01-%02d" % (n + 1), title="T%d" % n, extra=["🔗 [l](%s)" % u])
+                      for n, u in enumerate(bad))
+        self.assertEqual(self.run_pub(txt).returncode, 0)
+        it = self.items()
+        self.assertEqual(len(it), len(bad))
+        for i in it:
+            self.assertNotIn("url", i)
+
+    def test_f11_good_links_kept(self):
+        txt = entry(extra=["🔗 [l](https://www.headvroom.com/a?b=1)"])
+        self.assertEqual(self.run_pub(txt).returncode, 0)
+        self.assertEqual(self.items()[0]["url"], "https://www.headvroom.com/a?b=1")
+
+    def test_f12_denylist_case_variants(self):
+        for bad in ("CONNIE", "ThreadConnect", "onr-9", "Vault.Onreb.AI", "vault.chrisberno.dev"):
+            with self.subTest(bad):
+                out = os.path.join(self.tmp, "o_" + str(abs(hash(bad))))
+                os.mkdir(out)
+                p = self.run_pub(entry(what="before %s after" % bad), out=out)
+                self.assert_refused(p)
+                self.assertEqual(self.listing(out), [])
+                self.assertNotIn(bad, p.stdout + p.stderr)
+
+    def test_f12_denylist_in_title_and_problem(self):
+        for txt in (entry(title="About Connie"), entry(extra=["**Problem:** see ONR-5"])):
+            p = self.run_pub(txt)
+            self.assert_refused(p, [])
+
+    def test_f13_duplicate_titles(self):
+        txt = entry(title="Same", what="one") + entry(title="Same", what="two") + entry(title="Same", what="three")
+        self.assertEqual(self.run_pub(txt).returncode, 0)
+        first = self.items()
+        self.assertEqual([i["id"] for i in first],
+                         ["headvroom:2026-01-01:same", "headvroom:2026-01-01:same-2", "headvroom:2026-01-01:same-3"])
+        self.assertEqual(self.run_pub(txt).returncode, 0)
+        self.assertEqual(self.items(), first)
+
+
+class TestRefusals(Base):
+    def test_forbidden_names(self):
+        for kw in ({"project": "connie"}, {"project": "ThreadConnect"}, {"pillar": "connie"},
+                   {"pillar": "THREADCONNECT"}, {"project": "my-connie-x"}):
+            with self.subTest(kw):
+                p = self.run_pub(entry(), **kw)
+                self.assert_refused(p, [])
+                self.assertIn("refused", p.stderr)
+
+    def test_control_headvroom_succeeds(self):
+        self.assertEqual(self.run_pub(entry()).returncode, 0)
+
+    def test_bad_slug_and_sha(self):
+        self.assert_refused(self.run_pub(entry(), project="Head Vroom"), [])
+        self.assert_refused(self.run_pub(entry(), project="../x"), [])
+        self.assert_refused(self.run_pub(entry(), sha="XYZ"), [])
+
+    def test_source_rules(self):
+        self.assert_refused(self.run_pub(path=os.path.join(self.tmp, "missing.md")), [])
+        self.assert_refused(self.run_pub(path=self.tmp), [])
+        self.assert_refused(self.run_pub(b"\x00\x01\x02garbage\xff\xfe", raw=True), [])
+        self.assert_refused(self.run_pub(b"## 2026-01-01 \xff\xfe bad", raw=True), [])
+        big = self.src("x" * (cg.MAX_SOURCE_BYTES + 1))
+        self.assert_refused(self.run_pub(path=big), [])
+        inside = os.path.join(self.out, "src.md")
+        with open(inside, "w") as f:
+            f.write(entry())
+        self.assertNotEqual(self.run_pub(path=inside).returncode, 0)
+        os.remove(inside)
+        bad_dir = os.path.join(self.tmp, "connie-stuff")
+        os.mkdir(bad_dir)
+        sp = os.path.join(bad_dir, "changelog.md")
+        with open(sp, "w") as f:
+            f.write(entry())
+        self.assert_refused(self.run_pub(path=sp), [])
+
+    def test_missing_out_dir(self):
+        p = self.run_pub(entry(), out=os.path.join(self.tmp, "nope"))
+        self.assertNotEqual(p.returncode, 0)
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "nope")))
+
+    def test_empty_and_only_mark(self):
+        self.assertEqual(self.run_pub("").returncode, 0)
+        self.assertEqual(self.items(), [])
+        self.assertEqual(self.run_pub("**Visibility:** public\n").returncode, 0)
+        self.assertEqual(self.items(), [])
+        self.assertEqual(self.run_pub("## 2026-01-01 · New T\n**Visibility:** public\n").returncode, 0)
+        self.assertEqual(len(self.items()), 1)
+
+    def test_bad_date_heading_ignored(self):
+        self.assertEqual(self.run_pub(entry(date="2026-13-45")).returncode, 0)
+        self.assertEqual(self.items(), [])
+
+    def test_validate_public_unit(self):
+        feed = {"version": cg.FEED_VERSION, "title": "t", "home_page_url": "h", "feed_url": "f",
+                "items": [{"id": "a", "title": "t", "content_text": "c", "date_published": "d", "tags": ["x"],
+                           "cost": "$9", "_changelog": {"project": "p", "secret": "s"}}],
+                "_changelog": {"project": "p", "pillar": "q"}}
+        errs = cg.validate_public({"onreb/p.json": feed}, ALLOW)
+        self.assertTrue(any("key cost" in e for e in errs), errs)
+        self.assertTrue(any("_changelog.secret" in e for e in errs), errs)
+        feed["items"][0] = {"id": "a", "title": "t", "content_text": "c", "date_published": "d", "tags": []}
+        feed["_changelog"]["pillar"] = "Connie"
+        errs = cg.validate_public({"onreb/p.json": feed}, ALLOW)
+        self.assertTrue(errs)
+
+
+class TestShape(Base):
+    def test_ordering_ids_and_fields(self):
+        txt = (entry(date="2026-02-01", tag="✨", title="Newest One!", what="n")
+               + entry(date="2026-01-05", tag="Agents", title="Älter  entry", what="o",
+                       extra=["**Problem:** p1", "**Shipped:** s1"])
+               + entry(date="2026-03-01", tag="⚡\ufe0f", title="Latest", what="l"))
+        self.assertEqual(self.run_pub(txt).returncode, 0)
+        it = self.items()
+        self.assertEqual([i["title"] for i in it], ["Latest", "Newest One!", "Älter  entry"])
+        self.assertEqual(it[0]["id"], "headvroom:2026-03-01:latest")
+        self.assertEqual(it[1]["id"], "headvroom:2026-02-01:newest-one")
+        self.assertEqual(it[2]["id"], "headvroom:2026-01-05:alter-entry")
+        self.assertEqual(it[0]["_changelog"]["kind"], "Improved")
+        self.assertEqual(it[1]["_changelog"]["kind"], "New")
+        self.assertNotIn("kind", it[2]["_changelog"])
+        self.assertEqual(it[2]["_changelog"]["problem"], "p1")
+        self.assertEqual(it[2]["_changelog"]["shipped"], "s1")
+        self.assertEqual(it[2]["content_text"], "o")
+        self.assertEqual(it[1]["tags"], ["✨"])
+        self.assertEqual(it[0]["date_published"], "2026-03-01T00:00:00Z")
+
+    def test_shipped_used_when_no_what_changed(self):
+        txt = entry(what=None, extra=["**Problem:** P", "**Shipped:** S"])
+        self.assertEqual(self.run_pub(txt).returncode, 0)
+        it = self.items()[0]
+        self.assertEqual(it["content_text"], "S")
+
+    def test_ids_stable_across_runs(self):
+        txt = entry(date="2026-01-01", title="One") + entry(date="2026-01-02", title="Two")
+        self.run_pub(txt)
+        a = self.all_text()
+        self.run_pub(txt)
+        self.assertEqual(self.all_text(), a)
+
+    def test_feed_keys_within_allowlist(self):
+        self.run_pub(entry())
+        for rel in ("onreb/headvroom.json", "all.json", "index.json"):
+            self.assertEqual(cg.validate_public({rel: self.load(rel)}, ALLOW), [])
+        feed = self.load("onreb/headvroom.json")
+        self.assertEqual(feed["version"], "https://jsonfeed.org/version/1.1")
+        self.assertEqual(feed["_changelog"]["source_sha"], SHA)
+        self.assertEqual(feed["feed_url"], "https://chrisberno.github.io/changelog-feed/onreb/headvroom.json")
+
+    def test_all_capped_at_200(self):
+        txt = "".join(entry(date="2026-01-01", title="E%03d" % n, what="t") for n in range(230))
+        self.assertEqual(self.run_pub(txt).returncode, 0)
+        self.assertEqual(len(self.items()), 230)
+        self.assertEqual(len(self.load("all.json")["items"]), 200)
+        self.assertEqual(self.load("index.json")["projects"][0]["count"], 230)
+
+    def test_two_projects_either_order_identical(self):
+        a = entry(date="2026-02-01", title="Alpha") + entry(date="2026-01-01", title="Alpha old")
+        b = entry(date="2026-02-01", title="Beta") + entry(date="2026-03-01", title="Beta new")
+        outs = []
+        for order in ((("a", "onreb", a), ("b", "dev", b)), (("b", "dev", b), ("a", "onreb", a))):
+            out = os.path.join(self.tmp, "o%d" % len(outs))
+            os.mkdir(out)
+            for proj, pillar, text in order:
+                p = self.run_pub(text, project=proj, pillar=pillar, out=out)
+                self.assertEqual(p.returncode, 0, p.stderr)
+            outs.append(out)
+        for rel in ("all.json", "index.json", "onreb/a.json", "dev/b.json"):
+            self.assertEqual(self.read(os.path.join(outs[0], rel)), self.read(os.path.join(outs[1], rel)), rel)
+        idx = self.load("index.json", outs[0])["projects"]
+        self.assertEqual([p["project"] for p in idx], ["b", "a"])  # newest entry first
+        allitems = self.load("all.json", outs[0])["items"]
+        self.assertEqual([i["title"] for i in allitems], ["Beta new", "Alpha", "Beta", "Alpha old"])
+
+    def test_index_tie_by_project_name(self):
+        for proj in ("zed", "abc"):
+            self.assertEqual(self.run_pub(entry(date="2026-01-01"), project=proj).returncode, 0)
+        self.assertEqual([p["project"] for p in self.load("index.json")["projects"]], ["abc", "zed"])
+
+    def test_existing_bad_project_file_blocks_run(self):
+        os.mkdir(os.path.join(self.out, "dev"))
+        with open(os.path.join(self.out, "dev", "x.json"), "w") as f:
+            f.write("{not json")
+        before = self.listing()
+        self.assert_refused(self.run_pub(entry()), before)
+
+    def test_existing_tampered_project_file_blocks_run(self):
+        self.assertEqual(self.run_pub(entry(), project="other").returncode, 0)
+        path = os.path.join(self.out, "onreb", "other.json")
+        feed = json.load(open(path))
+        feed["items"][0]["internal_note"] = "x"
+        json.dump(feed, open(path, "w"))
+        before = self.all_text()
+        p = self.run_pub(entry(), project="headvroom")
+        self.assert_refused(p)
+        self.assertEqual(self.all_text(), before)
+
+
+class TestInternal(Base):
+    def run_int(self, specs, out=None, titles=()):
+        cmd = [sys.executable, GEN, "--internal", "--out", out or self.out]
+        for s in specs:
+            cmd += ["--source", s]
+        for t in titles:
+            cmd += ["--title", t]
+        return subprocess.run(cmd, capture_output=True, text=True)
+
+    def test_internal_includes_everything(self):
+        a = self.src(entry(title="Pub", what="PUB-TEXT") + entry(title="Hidden", what="INTERNAL-TEXT", vis=None,
+                                                                    date="2026-02-01"))
+        b = self.src(entry(title="Other", what="OTHER", date="2026-03-01", vis=None))
+        out = os.path.join(self.tmp, "int")
+        p = self.run_int(["onreb/headvroom=" + a, "dev/garage=" + b], out, ["headvroom=HeadVroom"])
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(self.listing(out), ["all.json", "dev/garage.json", "index.json", "onreb/headvroom.json"])
+        text = self.all_text(out)
+        for s in ("PUB-TEXT", "INTERNAL-TEXT", "OTHER"):
+            self.assertIn(s, text)
+        allf = self.load("all.json", out)
+        self.assertRegex(allf["_changelog"]["generated_at"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+        self.assertEqual([i["title"] for i in allf["items"]], ["Other", "Hidden", "Pub"])
+        idx = self.load("index.json", out)
+        self.assertIn("generated_at", idx)
+        self.assertEqual(idx["projects"][0]["project"], "garage")
+        self.assertEqual(idx["projects"][1]["title"], "HeadVroom")
+        self.assertEqual(idx["projects"][1]["feed_url"], "onreb/headvroom.json")
+        self.assertIn("generated_at", self.load("onreb/headvroom.json", out)["_changelog"])
+
+    def test_internal_removes_stale_project_files(self):
+        out = os.path.join(self.tmp, "int")
+        a = self.src(entry())
+        b = self.src(entry())
+        self.assertEqual(self.run_int(["onreb/one=" + a, "onreb/two=" + b], out).returncode, 0)
+        self.assertEqual(self.run_int(["onreb/one=" + a], out).returncode, 0)
+        self.assertEqual(self.listing(out), ["all.json", "index.json", "onreb/one.json"])
+
+    def test_internal_refuses_connie(self):
+        a = self.src(entry())
+        out = os.path.join(self.tmp, "int")
+        for spec in ("onreb/connie=" + a, "connie/x=" + a, "onreb/threadconnect=" + a, "nopath", "x=" + a):
+            with self.subTest(spec):
+                self.assertNotEqual(self.run_int([spec], out).returncode, 0)
+                self.assertFalse(os.path.exists(out))
+
+    def test_internal_duplicate_ids_get_suffix(self):
+        a = self.src(entry(title="Same", vis=None) + entry(title="Same", vis=None))
+        out = os.path.join(self.tmp, "int")
+        self.assertEqual(self.run_int(["onreb/x=" + a], out).returncode, 0)
+        self.assertEqual([i["id"] for i in self.load("onreb/x.json", out)["items"]],
+                         ["x:2026-01-01:same", "x:2026-01-01:same-2"])
+
+
+class TestAllowlistFile(unittest.TestCase):
+    def test_allowlist_contents(self):
+        self.assertEqual(ALLOW["link_hosts"][:2], ["headvroom.com", "www.headvroom.com"])
+        self.assertIn("items", ALLOW["feed_keys"])
+        self.assertNotIn("content_html", ALLOW["item_keys"])
+
+    def test_committed_sample_fixture_runs(self):
+        out = tempfile.mkdtemp()
+        try:
+            p = subprocess.run([sys.executable, GEN, "--source", os.path.join(ROOT, "tests", "fixtures", "sample-headvroom.md"),
+                                "--project", "sample", "--pillar", "onreb", "--title", "Sample", "--sha", SHA, "--out", out],
+                               capture_output=True, text=True)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            feed = json.load(open(os.path.join(out, "onreb", "sample.json")))
+            self.assertEqual([i["title"] for i in feed["items"]], ["Invented public entry", "Invented fix"])
+        finally:
+            shutil.rmtree(out)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,2 +1,86 @@
 # changelog-feed
-Public changelog feeds (JSON Feed 1.1). Generated; holds only entries marked public.
+
+Public changelog feeds in JSON Feed 1.1, plus the generator that makes them.
+Everything here is generated from source changelog files by `gen/changelog-gen.py`
+and holds only entries marked public.
+
+## What never goes in this repo
+
+This repo is public. Never commit: internal entries, text copied from a private
+vault, any Connie or ThreadConnect entry text or project (there is no `connie/`
+directory, ever), keys, tokens, passwords. Test fixtures are invented.
+
+## Layout
+
+```
+index.json          project index, newest entry first (not a JSON Feed)
+all.json            JSON Feed 1.1, every public item, newest first, capped at 200
+<pillar>/<project>.json   JSON Feed 1.1, one per project
+allowlist.json      the keys and link hosts the public feed may carry
+gen/changelog-gen.py      the generator (Python 3, standard library only)
+tests/              invented fixtures and tests
+docs/vault-workflow.example.yml   template workflow for a source vault
+```
+
+The extension key on feeds and items is `_changelog`.
+
+## Entry grammar (what the parser reads)
+
+```
+## YYYY-MM-DD · <tag> Title
+**Visibility:** public
+**What changed:** text          (or Problem / Shipped for the pair form)
+**Problem:** text
+**Shipped:** text
+🔗 [label](https://headvroom.com/page)
+```
+
+Only these labelled lines are read; any other text is ignored. An entry is
+public only with the exact line `**Visibility:** public`. No line, any other
+spelling, or two Visibility lines means internal. A link is kept only if it is
+`https` on a host in `allowlist.json` `link_hosts`.
+
+## The two command lines
+
+Public mode (one source, run inside a checkout of this repo):
+
+```
+python3 gen/changelog-gen.py --source <changelog.md> --project <slug> --pillar <slug> \
+    --title "<Project title>" --sha <source commit sha> --out <checkout of this repo>
+```
+
+Writes `<pillar>/<project>.json`, then rebuilds `all.json` and `index.json` from every
+project file present, so two sources in either order give the same result. The output is
+checked by `validate_public()` first. Any key outside the allowlist, any denylisted text,
+or a project or pillar naming `connie` or `threadconnect` fails the run with exit code 2
+and writes nothing. Errors never repeat source text.
+
+Internal mode (several sources, every entry included, never published):
+
+```
+python3 gen/changelog-gen.py --internal \
+    --source <pillar>/<project>=<changelog.md> [--source ...] \
+    [--title <project>=<Title> ...] --out <dir>
+```
+
+Writes `all.json`, `index.json` and `<pillar>/<project>.json` for exactly the sources
+given (older generated project files in `<dir>` that are not among them are removed).
+Each file carries a generation time: `generated_at` at the top of `index.json`,
+`_changelog.generated_at` in each feed. Internal `feed_url` values are relative paths.
+
+Source rules (both modes): a regular UTF-8 file of at most 2 MB, no NUL bytes, not inside
+the output directory, no path part containing `connie` or `threadconnect`.
+
+## Tests
+
+```
+python3 -B -m unittest discover -s tests -v
+```
+
+## How a source vault calls it
+
+A workflow in the source vault runs on push to `main` when its changelog file changes. It
+checks this repo out with an SSH deploy key (secret `CHANGELOG_FEED_DEPLOY_KEY`), runs the
+public command above, commits only if something changed, and pushes with a 3-try retry.
+See `docs/vault-workflow.example.yml`. It is a template; nothing in this repo creates a key
+or a workflow in any vault.

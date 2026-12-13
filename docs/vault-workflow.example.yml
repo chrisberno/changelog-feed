@@ -1,0 +1,75 @@
+# TEMPLATE ONLY. Copy to .github/workflows/changelog-feed.yml in a source vault and edit the
+# four values under env. Nothing here creates a key or a secret.
+# The secret CHANGELOG_FEED_DEPLOY_KEY holds a write deploy key for chrisberno/changelog-feed.
+# This workflow never prints source text: no set -x, no cat or diff of the changelog or the
+# feed files, quiet git flags, and the generator's errors name rules, not text.
+name: changelog-feed
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'portfolio/example/changelog.md'   # EXAMPLE: the source changelog file
+
+concurrency:
+  group: changelog-feed-push
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  CHANGELOG_SOURCE: portfolio/example/changelog.md   # EXAMPLE
+  FEED_PROJECT: example                               # EXAMPLE slug
+  FEED_PILLAR: onreb                                  # EXAMPLE slug
+  FEED_TITLE: Example project                         # EXAMPLE
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the source vault
+        uses: actions/checkout@v4
+        with:
+          path: source
+          persist-credentials: false
+
+      - name: Check out the feed repo
+        uses: actions/checkout@v4
+        with:
+          repository: chrisberno/changelog-feed
+          ref: main
+          path: feed
+          ssh-key: ${{ secrets.CHANGELOG_FEED_DEPLOY_KEY }}
+
+      - name: Generate and push
+        shell: bash
+        env:
+          SOURCE_SHA: ${{ github.sha }}
+        run: |
+          set -eu
+          cd feed
+          git config user.name "changelog-feed workflow"
+          git config user.email "changelog-feed@users.noreply.github.com"
+          for attempt in 1 2 3; do
+            git fetch --quiet origin main
+            git reset --quiet --hard origin/main
+            python3 gen/changelog-gen.py \
+              --source "../source/${CHANGELOG_SOURCE}" \
+              --project "${FEED_PROJECT}" --pillar "${FEED_PILLAR}" \
+              --title "${FEED_TITLE}" --sha "${SOURCE_SHA}" --out . > /dev/null
+            git add -A
+            if git diff --cached --quiet; then
+              echo "no change to the public feed"
+              exit 0
+            fi
+            git commit --quiet -m "changelog: ${FEED_PROJECT} at ${SOURCE_SHA:0:7}"
+            if git push --quiet origin HEAD:main; then
+              echo "pushed"
+              exit 0
+            fi
+            echo "push failed, attempt ${attempt} of 3"
+            sleep $((attempt * 3))
+          done
+          echo "gave up after 3 tries"
+          exit 1

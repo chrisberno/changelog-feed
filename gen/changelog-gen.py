@@ -1,0 +1,500 @@
+#!/usr/bin/env python3
+"""changelog-gen: turn a changelog source file into JSON Feed 1.1 files.
+
+Standard library only. Two modes:
+
+  Public mode (one source, writes into a checkout of the feed repo):
+    changelog-gen.py --source FILE --project SLUG --pillar SLUG --title TEXT \
+                     --sha SOURCE_COMMIT_SHA --out DIR
+
+  Internal mode (several sources, every entry included, never published):
+    changelog-gen.py --internal --source PILLAR/PROJECT=FILE [--source ...] \
+                     [--title PROJECT=TEXT ...] --out DIR
+
+The parser reads only the labelled lines of the entry grammar. An entry is
+public only with the exact line "**Visibility:** public". In public mode the
+finished output is checked by validate_public() and nothing is written unless
+that passes. Error messages never repeat source text.
+"""
+
+import argparse
+import datetime
+import json
+import os
+import re
+import sys
+import unicodedata
+from urllib.parse import urlparse
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ALLOWLIST_PATH = os.path.join(os.path.dirname(HERE), "allowlist.json")
+
+FEED_VERSION = "https://jsonfeed.org/version/1.1"
+BASE_URL = "https://chrisberno.github.io/changelog-feed/"
+MARK_PUBLIC = "**Visibility:** public"
+ALL_CAP = 200
+MAX_SOURCE_BYTES = 2 * 1024 * 1024
+SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
+SHA_RE = re.compile(r"^[0-9a-f]{7,64}$")
+HEADING_RE = re.compile(r"^## (\d{4}-\d{2}-\d{2}) · (\S+) (\S.*)$")
+LINK_RE = re.compile(r"^🔗 \[[^\]]*\]\((\S+)\)$")
+FORBIDDEN_NAMES = ("connie", "threadconnect")
+
+KIND_MAP = {
+    "✨": "New", "New": "New",
+    "⚡": "Improved", "Improved": "Improved",
+    "🔧": "Fix", "Fix": "Fix",
+    "📚": "Docs", "Docs": "Docs",
+}
+
+# Text that must never appear in a public file. Case-insensitive.
+DENYLIST = [
+    r"vault\.onreb\.ai",
+    r"vault\.chrisberno\.dev",
+    r"\]\(/operations",
+    r"ONR-\d+",
+    r"connie",
+    r"threadconnect",
+    r"-----BEGIN [A-Z ]*PRIVATE KEY",
+    r"gh[pousr]_[A-Za-z0-9]{20,}",
+    r"github_pat_",
+]
+DENY_RES = [re.compile(p, re.IGNORECASE) for p in DENYLIST]
+
+
+class GenError(Exception):
+    """A refusal. The message never contains source text."""
+
+
+def load_allowlist():
+    with open(ALLOWLIST_PATH, encoding="utf-8") as f:
+        return json.load(f)
+
+
+# ---------------------------------------------------------------- inputs
+
+def check_slug(value, what):
+    low = value.casefold()
+    for bad in FORBIDDEN_NAMES:
+        if bad in low:
+            raise GenError("refused: %s may not be or contain a Connie or ThreadConnect name" % what)
+    if not SLUG_RE.match(value):
+        raise GenError("refused: %s must match [a-z0-9][a-z0-9-]{0,39}" % what)
+
+
+def read_source(path, out_dir=None):
+    """Read one source file under the source rules. Returns text."""
+    parts = [p.casefold() for p in os.path.abspath(path).split(os.sep)]
+    for p in parts:
+        for bad in FORBIDDEN_NAMES:
+            if bad in p:
+                raise GenError("refused: source path may not contain a Connie or ThreadConnect name")
+    if not os.path.isfile(path):
+        raise GenError("refused: source is not a readable regular file")
+    real = os.path.realpath(path)
+    if out_dir is not None:
+        out_real = os.path.realpath(out_dir)
+        if real == out_real or real.startswith(out_real + os.sep):
+            raise GenError("refused: source may not live inside the output directory")
+    if os.path.getsize(real) > MAX_SOURCE_BYTES:
+        raise GenError("refused: source is larger than %d bytes" % MAX_SOURCE_BYTES)
+    with open(real, "rb") as f:
+        raw = f.read()
+    if b"\x00" in raw:
+        raise GenError("refused: source contains NUL bytes")
+    try:
+        return raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        raise GenError("refused: source is not valid UTF-8")
+
+
+# ---------------------------------------------------------------- parser
+
+def slugify(title):
+    s = unicodedata.normalize("NFKD", title)
+    s = s.encode("ascii", "ignore").decode("ascii").lower()
+    s = re.sub(r"[^a-z0-9]+", "-", s).strip("-")
+    return s[:60].strip("-") or "entry"
+
+
+def parse_entries(text, label):
+    """Parse the grammar. Returns a list of entry dicts in source order.
+
+    Each dict: date, tag, title, fields (label -> first value), vis_lines
+    (every line that begins with the Visibility label), link (raw), line.
+    Only the labelled lines are read; everything else is ignored.
+    """
+    entries = []
+    cur = None
+    in_fence = False
+    in_comment = False
+    for lineno, line in enumerate(text.split("\n"), 1):
+        line = line.rstrip("\r")
+        # Skip fenced code and multi-line HTML comments entirely.
+        if in_comment:
+            if "-->" in line:
+                in_comment = False
+            continue
+        if line.startswith("```") or line.startswith("~~~"):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
+        if line.startswith("<!--") and "-->" not in line:
+            in_comment = True
+            continue
+        if line.startswith("<!--"):
+            continue
+        if line.startswith("#"):
+            m = HEADING_RE.match(line) if line.startswith("## ") else None
+            cur = None
+            if m:
+                date, tag, title = m.groups()
+                try:
+                    datetime.date.fromisoformat(date)
+                except ValueError:
+                    continue
+                cur = {"date": date, "tag": tag, "title": title.strip(),
+                       "fields": {}, "vis_lines": [], "link": None, "line": lineno}
+                entries.append(cur)
+            continue
+        if cur is None:
+            continue
+        if line.startswith("**Visibility:**"):
+            cur["vis_lines"].append(line)
+        elif line.startswith("**What changed:** "):
+            cur["fields"].setdefault("what", line[len("**What changed:** "):].strip())
+        elif line.startswith("**Problem:** "):
+            cur["fields"].setdefault("problem", line[len("**Problem:** "):].strip())
+        elif line.startswith("**Shipped:** "):
+            cur["fields"].setdefault("shipped", line[len("**Shipped:** "):].strip())
+        elif line.startswith("🔗 "):
+            m = LINK_RE.match(line)
+            if m and cur["link"] is None:
+                cur["link"] = m.group(1)
+    for e in entries:
+        e["public"] = (len(e["vis_lines"]) == 1 and e["vis_lines"][0] == MARK_PUBLIC)
+        if len(e["vis_lines"]) > 1:
+            sys.stderr.write("note: %s: entry at line %d has more than one Visibility line, treated as internal\n"
+                             % (label, e["line"]))
+    return entries
+
+
+def clean_url(raw, link_hosts):
+    """Return raw if it is an https URL on an allowed host, else None."""
+    if raw is None or any(c in raw for c in "\\ \t\r\n") or any(ord(c) < 32 or ord(c) > 126 for c in raw):
+        return None
+    if not raw.startswith("https://"):
+        return None
+    try:
+        u = urlparse(raw)
+        host = u.hostname
+        port = u.port
+    except ValueError:
+        return None
+    if u.scheme != "https" or not host or port is not None or "@" in u.netloc:
+        return None
+    if u.netloc.lower() != host:
+        return None
+    if host not in link_hosts:
+        return None
+    return raw
+
+
+def build_items(entries, project, include_internal, link_hosts):
+    """Entries -> JSON Feed items, newest first (stable on source order)."""
+    items = []
+    seen = {}
+    for e in entries:
+        if not (e["public"] or include_internal):
+            continue
+        base = "%s:%s:%s" % (project, e["date"], slugify(e["title"]))
+        seen[base] = seen.get(base, 0) + 1
+        ident = base if seen[base] == 1 else "%s-%d" % (base, seen[base])
+        f = e["fields"]
+        onreb = {"project": project}
+        kind = KIND_MAP.get(e["tag"].replace("️", ""))
+        if kind:
+            onreb["kind"] = kind
+        if "problem" in f:
+            onreb["problem"] = f["problem"]
+        if "shipped" in f:
+            onreb["shipped"] = f["shipped"]
+        item = {
+            "id": ident,
+            "title": e["title"],
+            "date_published": e["date"] + "T00:00:00Z",
+            "tags": [e["tag"]],
+            "content_text": f.get("what", f.get("shipped", "")),
+        }
+        url = clean_url(e["link"], link_hosts)
+        if url:
+            item["url"] = url
+        item["_changelog"] = onreb
+        items.append(item)
+    items.sort(key=lambda it: it["date_published"], reverse=True)  # stable
+    return items
+
+
+# ---------------------------------------------------------------- feeds
+
+def project_feed(project, pillar, title, items, source_sha=None, generated_at=None):
+    feed = {"version": FEED_VERSION, "title": title,
+            "home_page_url": BASE_URL}
+    if generated_at is None:
+        feed["feed_url"] = "%s%s/%s.json" % (BASE_URL, pillar, project)
+    feed["items"] = items
+    meta = {"project": project, "pillar": pillar}
+    if source_sha:
+        meta["source_sha"] = source_sha
+    if generated_at:
+        meta["generated_at"] = generated_at
+    feed["_changelog"] = meta
+    return feed
+
+
+def merge_all(project_feeds, generated_at=None):
+    rows = []
+    for feed in project_feeds:
+        proj = feed["_changelog"]["project"]
+        for pos, it in enumerate(feed["items"]):
+            rows.append((it["date_published"], proj, pos, it))
+    # newest first; ties by project name, then position in the project file
+    rows.sort(key=lambda r: (r[1], r[2]))
+    rows.sort(key=lambda r: r[0], reverse=True)  # stable: ties keep project, position
+    items = [r[3] for r in rows][:ALL_CAP]
+    feed = {"version": FEED_VERSION, "title": "Onreb changelog, all projects",
+            "home_page_url": BASE_URL}
+    if generated_at is None:
+        feed["feed_url"] = BASE_URL + "all.json"
+    feed["items"] = items
+    if generated_at:
+        feed["_changelog"] = {"generated_at": generated_at}
+    return feed
+
+
+def build_index(project_feeds, generated_at=None):
+    projects = []
+    for feed in project_feeds:
+        meta = feed["_changelog"]
+        items = feed["items"]
+        latest = max((i["date_published"] for i in items), default=None)
+        rel = "%s/%s.json" % (meta["pillar"], meta["project"])
+        projects.append({
+            "project": meta["project"], "pillar": meta["pillar"],
+            "title": feed["title"], "latest": latest, "count": len(items),
+            "feed_url": rel if generated_at else BASE_URL + rel,
+        })
+    projects.sort(key=lambda p: p["project"])
+    projects.sort(key=lambda p: p["latest"] or "", reverse=True)  # newest first, empty last
+    out = {}
+    if generated_at:
+        out["generated_at"] = generated_at
+    out["projects"] = projects
+    return out
+
+
+# ------------------------------------------------------------ validation
+
+def _strings(obj):
+    if isinstance(obj, str):
+        yield obj
+    elif isinstance(obj, list):
+        for x in obj:
+            yield from _strings(x)
+    elif isinstance(obj, dict):
+        for k, v in obj.items():
+            yield k
+            yield from _strings(v)
+
+
+def _flat_keys(d, allowed, where, errors):
+    for k, v in d.items():
+        if k == "_changelog" and isinstance(v, dict):
+            for k2 in v:
+                if "_changelog." + k2 not in allowed:
+                    errors.append("%s: key _changelog.%s is not in the allowlist" % (where, k2))
+        elif k not in allowed:
+            errors.append("%s: key %s is not in the allowlist" % (where, k))
+
+
+def validate_public(files, allow):
+    """files: {relpath: object}. Returns a list of error strings (no source text).
+
+    Fails on any key outside the allowlist, any denylisted text, a project or
+    pillar named connie or threadconnect, and any item URL that is not https on
+    an allowed host.
+    """
+    errors = []
+    feed_allowed = set(allow["feed_keys"])
+    item_allowed = set(allow["item_keys"])
+    for rel, obj in files.items():
+        if rel == "index.json":
+            _flat_keys(obj, set(allow["index_keys"]), rel, errors)
+            for p in obj.get("projects", []):
+                _flat_keys(p, set(allow["index_project_keys"]), rel + " project", errors)
+        else:
+            _flat_keys(obj, feed_allowed, rel, errors)
+            for n, it in enumerate(obj.get("items", [])):
+                _flat_keys(it, item_allowed, "%s item %d" % (rel, n), errors)
+                u = it.get("url")
+                if u is not None and clean_url(u, set(allow["link_hosts"])) is None:
+                    errors.append("%s item %d: url is not https on an allowed host" % (rel, n))
+                for k in ("title", "content_text"):
+                    if not isinstance(it.get(k), str):
+                        errors.append("%s item %d: %s is not a string" % (rel, n, k))
+            ids = [it.get("id") for it in obj.get("items", [])]
+            if len(ids) != len(set(ids)):
+                errors.append("%s: duplicate item ids" % rel)
+        for s in _strings(obj):
+            for n, rx in enumerate(DENY_RES):
+                if rx.search(s):
+                    errors.append("%s: text matches denylist rule %d" % (rel, n + 1))
+    names = []
+    for rel, obj in files.items():
+        if rel != "index.json":
+            meta = obj.get("_changelog", {})
+            names += [meta.get("project", ""), meta.get("pillar", "")]
+    for n in names:
+        if any(b in str(n).casefold() for b in FORBIDDEN_NAMES):
+            errors.append("a project or pillar carries a forbidden name")
+    return sorted(set(errors))
+
+
+# ------------------------------------------------------------- output
+
+def dumps(obj):
+    return (json.dumps(obj, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+
+
+def write_files(out_dir, files, remove=()):
+    """Move staged bytes into place. Called only after validation."""
+    os.makedirs(out_dir, exist_ok=True)
+    for rel, data in files.items():
+        dest = os.path.join(out_dir, rel)
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        tmp = "%s.tmp-%d" % (dest, os.getpid())
+        with open(tmp, "wb") as f:
+            f.write(data)
+        os.replace(tmp, dest)
+    for rel in remove:
+        try:
+            os.remove(os.path.join(out_dir, rel))
+        except OSError:
+            pass
+
+
+def existing_project_feeds(out_dir):
+    """Every project feed file already present: {relpath: object}."""
+    found = {}
+    for pillar in sorted(os.listdir(out_dir)):
+        d = os.path.join(out_dir, pillar)
+        if pillar.startswith(".") or not os.path.isdir(d) or not SLUG_RE.match(pillar):
+            continue
+        for name in sorted(os.listdir(d)):
+            if not name.endswith(".json"):
+                continue
+            path = os.path.join(d, name)
+            try:
+                with open(path, encoding="utf-8") as f:
+                    obj = json.load(f)
+            except (OSError, ValueError):
+                raise GenError("refused: an existing project file is unreadable: %s/%s" % (pillar, name))
+            if isinstance(obj, dict) and obj.get("version") == FEED_VERSION and "_changelog" in obj:
+                found["%s/%s" % (pillar, name)] = obj
+    return found
+
+
+def run_public(args):
+    allow = load_allowlist()
+    check_slug(args.project, "project")
+    check_slug(args.pillar, "pillar")
+    if not SHA_RE.match(args.sha or ""):
+        raise GenError("refused: --sha must be 7 to 64 lowercase hex characters")
+    if not args.title or len(args.title) > 120 or "\n" in args.title:
+        raise GenError("refused: --title must be one line of 1 to 120 characters")
+    if not os.path.isdir(args.out):
+        raise GenError("refused: --out must be an existing directory (a checkout of the feed repo)")
+    text = read_source(args.source[0], args.out)
+    entries = parse_entries(text, args.project)
+    items = build_items(entries, args.project, False, set(allow["link_hosts"]))
+    rel = "%s/%s.json" % (args.pillar, args.project)
+    feeds = existing_project_feeds(args.out)
+    feeds[rel] = project_feed(args.project, args.pillar, args.title, items, args.sha)
+    ordered = [feeds[k] for k in sorted(feeds)]
+    files = dict(feeds)
+    files["all.json"] = merge_all(ordered)
+    files["index.json"] = build_index(ordered)
+    errors = validate_public(files, allow)
+    if errors:
+        raise GenError("validate_public failed, nothing written:\n  " + "\n  ".join(errors))
+    write_files(args.out, {k: dumps(v) for k, v in files.items()})
+    print("wrote %d file(s): %s (%d public item(s) in %s)"
+          % (len(files), ", ".join(sorted(files)), len(items), rel))
+
+
+def run_internal(args):
+    allow = load_allowlist()
+    titles = {}
+    for t in args.title or []:
+        if "=" not in t:
+            raise GenError("refused: --title in internal mode is PROJECT=TEXT")
+        k, v = t.split("=", 1)
+        titles[k] = v
+    specs = []
+    for s in args.source:
+        if "=" not in s or "/" not in s.split("=", 1)[0]:
+            raise GenError("refused: internal --source must be PILLAR/PROJECT=PATH")
+        key, path = s.split("=", 1)
+        pillar, project = key.split("/", 1)
+        check_slug(pillar, "pillar")
+        check_slug(project, "project")
+        specs.append((pillar, project, path))
+    if len({(p, j) for p, j, _ in specs}) != len(specs):
+        raise GenError("refused: the same pillar/project twice")
+    generated_at = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    feeds = {}
+    for pillar, project, path in specs:
+        text = read_source(path, args.out)
+        entries = parse_entries(text, project)
+        items = build_items(entries, project, True, set(allow["link_hosts"]))
+        feeds["%s/%s.json" % (pillar, project)] = project_feed(
+            project, pillar, titles.get(project, project), items, None, generated_at)
+    ordered = [feeds[k] for k in sorted(feeds)]
+    files = dict(feeds)
+    files["all.json"] = merge_all(ordered, generated_at)
+    files["index.json"] = build_index(ordered, generated_at)
+    stale = []
+    if os.path.isdir(args.out):
+        stale = [k for k in existing_project_feeds(args.out) if k not in feeds]
+    write_files(args.out, {k: dumps(v) for k, v in files.items()}, stale)
+    print("wrote %d file(s): %s" % (len(files), ", ".join(sorted(files))))
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--internal", action="store_true", help="internal mode: every entry, several sources")
+    ap.add_argument("--source", action="append", required=True,
+                    help="public: FILE; internal: PILLAR/PROJECT=FILE (repeatable)")
+    ap.add_argument("--out", required=True, help="output directory")
+    ap.add_argument("--project")
+    ap.add_argument("--pillar")
+    ap.add_argument("--title", action="append", help="public: TEXT; internal: PROJECT=TEXT (repeatable)")
+    ap.add_argument("--sha", help="public: source commit SHA")
+    args = ap.parse_args(argv)
+    try:
+        if args.internal:
+            run_internal(args)
+        else:
+            if len(args.source) != 1 or not (args.project and args.pillar and args.title and args.sha):
+                raise GenError("refused: public mode needs exactly one --source and --project, --pillar, --title, --sha")
+            args.title = args.title[0] if len(args.title) == 1 else ""
+            run_public(args)
+    except GenError as e:
+        sys.stderr.write("changelog-gen: %s\n" % e)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

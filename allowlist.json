@@ -1,0 +1,39 @@
+{
+  "feed_keys": [
+    "version",
+    "title",
+    "home_page_url",
+    "feed_url",
+    "items",
+    "_changelog.project",
+    "_changelog.pillar",
+    "_changelog.source_sha"
+  ],
+  "item_keys": [
+    "id",
+    "title",
+    "date_published",
+    "tags",
+    "content_text",
+    "url",
+    "_changelog.project",
+    "_changelog.kind",
+    "_changelog.problem",
+    "_changelog.shipped"
+  ],
+  "index_keys": [
+    "projects"
+  ],
+  "index_project_keys": [
+    "project",
+    "pillar",
+    "title",
+    "latest",
+    "count",
+    "feed_url"
+  ],
+  "link_hosts": [
+    "headvroom.com",
+    "www.headvroom.com"
+  ]
+}
