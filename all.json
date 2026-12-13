@@ -1,0 +1,204 @@
+{
+  "version": "https://jsonfeed.org/version/1.1",
+  "title": "Onreb changelog, all projects",
+  "home_page_url": "https://chrisberno.github.io/changelog-feed/",
+  "feed_url": "https://chrisberno.github.io/changelog-feed/all.json",
+  "items": [
+    {
+      "id": "headvroom:2026-12-09:tunnel-vision",
+      "title": "Tunnel Vision",
+      "date_published": "2026-12-09T00:00:00Z",
+      "tags": [
+        "Tunnels"
+      ],
+      "content_text": "When you travel through a Tunnel, the far Brain Stem gets a soft violet edge and a clear Return button that takes you back to the node you left.",
+      "_changelog": {
+        "project": "headvroom",
+        "problem": "After a jump, it wasn’t obvious that you were somewhere else, or how to get home.",
+        "shipped": "When you travel through a Tunnel, the far Brain Stem gets a soft violet edge and a clear Return button that takes you back to the node you left."
+      }
+    },
+    {
+      "id": "headvroom:2026-12-09:a-field-guide-in-the-help-menu",
+      "title": "A field guide in the Help menu",
+      "date_published": "2026-12-09T00:00:00Z",
+      "tags": [
+        "Help"
+      ],
+      "content_text": "A Field guide in the Help menu, alongside a What’s new link.",
+      "_changelog": {
+        "project": "headvroom",
+        "problem": "New people had to figure out the basics by clicking around.",
+        "shipped": "A Field guide in the Help menu, alongside a What’s new link."
+      }
+    },
+    {
+      "id": "headvroom:2026-12-07:tunnels-between-brain-stems",
+      "title": "Tunnels between Brain Stems",
+      "date_published": "2026-12-07T00:00:00Z",
+      "tags": [
+        "Tunnels"
+      ],
+      "content_text": "Dig a Tunnel from any node to a node in another Brain Stem you own. Back takes you home, and connected agents can create and remove Tunnels too.",
+      "_changelog": {
+        "project": "headvroom",
+        "problem": "Related ideas lived in different Brain Stems with no way to cross between them.",
+        "shipped": "Dig a Tunnel from any node to a node in another Brain Stem you own. Back takes you home, and connected agents can create and remove Tunnels too."
+      }
+    },
+    {
+      "id": "headvroom:2026-12-07:one-vocabulary",
+      "title": "One vocabulary",
+      "date_published": "2026-12-07T00:00:00Z",
+      "tags": [
+        "Language"
+      ],
+      "content_text": "One vocabulary across the app: Plex, Brain Stem, Edge and Prime.",
+      "_changelog": {
+        "project": "headvroom",
+        "problem": "The same things had different names in different places, which made the app harder to learn.",
+        "shipped": "One vocabulary across the app: Plex, Brain Stem, Edge and Prime."
+      }
+    },
+    {
+      "id": "headvroom:2026-12-06:share-a-brain-stem-with-people-you-choose",
+      "title": "Share a Brain Stem with people you choose",
+      "date_published": "2026-12-06T00:00:00Z",
+      "tags": [
+        "Sharing"
+      ],
+      "content_text": "Share a Brain Stem with specific people as a viewer or an editor. A “Shared with me” section in the library, and you can leave a Brain Stem any time.",
+      "_changelog": {
+        "project": "headvroom",
+        "problem": "A Brain Stem was either private or public, with nothing in between for the few people you actually wanted in it.",
+        "shipped": "Share a Brain Stem with specific people as a viewer or an editor. A “Shared with me” section in the library, and you can leave a Brain Stem any time."
+      }
+    },
+    {
+      "id": "headvroom:2026-12-05:folders-and-views-in-the-library",
+      "title": "Folders and views in the library",
+      "date_published": "2026-12-05T00:00:00Z",
+      "tags": [
+        "Library"
+      ],
+      "content_text": "Folders in the library, three ways to view it, a picture on every Brain Stem, and your view choices remembered.",
+      "_changelog": {
+        "project": "headvroom",
+        "problem": "Once you had more than a handful of Brain Stems, the library turned into one long list.",
+        "shipped": "Folders in the library, three ways to view it, a picture on every Brain Stem, and your view choices remembered."
+      }
+    },
+    {
+      "id": "headvroom:2026-11-29:a-node-lock-agents-cant-pass",
+      "title": "A node lock agents can’t pass",
+      "date_published": "2026-11-29T00:00:00Z",
+      "tags": [
+        "Agents"
+      ],
+      "content_text": "A node lock that no API key or agent connection can get past, and a sign-in flow that lets the Gemini web app connect.",
+      "_changelog": {
+        "project": "headvroom",
+        "problem": "Giving an agent access was all or nothing. There was no way to say “everything except this.”",
+        "shipped": "A node lock that no API key or agent connection can get past, and a sign-in flow that lets the Gemini web app connect."
+      }
+    },
+    {
+      "id": "headvroom:2026-11-28:google-drive-tools-for-agents",
+      "title": "Google Drive tools for agents",
+      "date_published": "2026-11-28T00:00:00Z",
+      "tags": [
+        "Agents"
+      ],
+      "content_text": "Google Drive tools for agents, fenced to the one folder you connect to a node. A person turns access on, folder by folder.",
+      "_changelog": {
+        "project": "headvroom",
+        "problem": "Agents could work with your nodes but not the documents those nodes pointed to.",
+        "shipped": "Google Drive tools for agents, fenced to the one folder you connect to a node. A person turns access on, folder by folder."
+      }
+    },
+    {
+      "id": "headvroom:2026-11-27:remote-mcp-and-scoped-keys",
+      "title": "Remote MCP and scoped keys",
+      "date_published": "2026-11-27T00:00:00Z",
+      "tags": [
+        "Agents"
+      ],
+      "content_text": "A remote MCP endpoint with OAuth sign-in, so assistants like ChatGPT can connect without a local install. API keys can be limited to named Brain Stems and to read-only. Agents can attach files up to 50 MB and link a GitHub repo to a node.",
+      "_changelog": {
+        "project": "headvroom",
+        "problem": "Connecting an agent meant running software on your own machine, and a key opened everything.",
+        "shipped": "A remote MCP endpoint with OAuth sign-in, so assistants like ChatGPT can connect without a local install. API keys can be limited to named Brain Stems and to read-only. Agents can attach files up to 50 MB and link a GitHub repo to a node."
+      }
+    },
+    {
+      "id": "headvroom:2026-11-09:history-undo-and-pins",
+      "title": "History, Undo and Pins",
+      "date_published": "2026-11-09T00:00:00Z",
+      "tags": [
+        "History"
+      ],
+      "content_text": "History for every node and Brain Stem: see past versions, preview them, and put one back. A 10-second Undo after deleting a node. Pins for the nodes you return to most.",
+      "_changelog": {
+        "project": "headvroom",
+        "problem": "A wrong edit or an accidental delete was permanent.",
+        "shipped": "History for every node and Brain Stem: see past versions, preview them, and put one back. A 10-second Undo after deleting a node. Pins for the nodes you return to most."
+      }
+    },
+    {
+      "id": "headvroom:2026-11-08:map-tree-and-cards",
+      "title": "Map, Tree and Cards",
+      "date_published": "2026-11-08T00:00:00Z",
+      "tags": [
+        "Views"
+      ],
+      "content_text": "Three ways to look at the same Brain Stem, with your last view remembered for each one.",
+      "_changelog": {
+        "project": "headvroom",
+        "problem": "Some thinking needs a map and some needs a list. There was only the map.",
+        "shipped": "Three ways to look at the same Brain Stem, with your last view remembered for each one."
+      }
+    },
+    {
+      "id": "headvroom:2026-11-08:search-back-and-forward",
+      "title": "Search, Back and Forward",
+      "date_published": "2026-11-08T00:00:00Z",
+      "tags": [
+        "Navigation"
+      ],
+      "content_text": "Press / to search or create. Back and Forward. A trail along the bottom that shows where you’ve been.",
+      "_changelog": {
+        "project": "headvroom",
+        "problem": "Finding a node meant clicking your way to it, and it was easy to lose your place.",
+        "shipped": "Press / to search or create. Back and Forward. A trail along the bottom that shows where you’ve been."
+      }
+    },
+    {
+      "id": "headvroom:2026-11-08:types-tags-and-markdown",
+      "title": "Types, tags and Markdown",
+      "date_published": "2026-11-08T00:00:00Z",
+      "tags": [
+        "Notes"
+      ],
+      "content_text": "Node types and tags, names on edges, and a Markdown view of any note with one-click copy.",
+      "_changelog": {
+        "project": "headvroom",
+        "problem": "Nodes and edges all looked alike, and getting a note out of HeadVroom meant retyping it.",
+        "shipped": "Node types and tags, names on edges, and a Markdown view of any note with one-click copy."
+      }
+    },
+    {
+      "id": "headvroom:2026-11-08:the-library-becomes-home",
+      "title": "The library becomes home",
+      "date_published": "2026-11-08T00:00:00Z",
+      "tags": [
+        "Library"
+      ],
+      "content_text": "The library is now the home screen, with search, sorting and Favorites. You can also move a branch, or a whole Brain Stem, into another one.",
+      "_changelog": {
+        "project": "headvroom",
+        "problem": "Reorganizing meant rebuilding by hand.",
+        "shipped": "The library is now the home screen, with search, sorting and Favorites. You can also move a branch, or a whole Brain Stem, into another one."
+      }
+    }
+  ]
+}
