@@ -5,6 +5,20 @@
   "feed_url": "https://chrisberno.github.io/changelog-feed/onreb/headvroom.json",
   "items": [
     {
+      "id": "headvroom:2026-12-14:the-first-card-on-the-labs-page",
+      "title": "The first card on the labs page",
+      "date_published": "2026-12-14T00:00:00Z",
+      "tags": [
+        "Labs"
+      ],
+      "content_text": "headvroom.com/labs now shows its first signed card: how we measured a commercial desktop mind-map app frame by frame, and why HeadVroom's map motion now glides for 600 milliseconds on a gentler curve. It also says what the measurement does not show.",
+      "_changelog": {
+        "project": "headvroom",
+        "problem": "The labs page promised findings, but showed none.",
+        "shipped": "headvroom.com/labs now shows its first signed card: how we measured a commercial desktop mind-map app frame by frame, and why HeadVroom's map motion now glides for 600 milliseconds on a gentler curve. It also says what the measurement does not show."
+      }
+    },
+    {
       "id": "headvroom:2026-12-09:tunnel-vision",
       "title": "Tunnel Vision",
       "date_published": "2026-12-09T00:00:00Z",
@@ -204,6 +218,6 @@
   "_changelog": {
     "project": "headvroom",
     "pillar": "onreb",
-    "source_sha": "c602ffd0faed15090888701fcfaec87c6ec6d9b6"
+    "source_sha": "c36416202d55bcb83e7f71308f91a140a1d89574"
   }
 }
