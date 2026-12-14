@@ -19,6 +19,7 @@ that passes. Error messages never repeat source text.
 
 import argparse
 import datetime
+import html
 import json
 import os
 import re
@@ -48,7 +49,8 @@ KIND_MAP = {
     "📚": "Docs", "Docs": "Docs",
 }
 
-# Text that must never appear in a public file. Case-insensitive.
+# Text that must never appear in a public file. Case-insensitive. Each rule runs
+# against the raw text and against the normalised comparison copy.
 DENYLIST = [
     r"vault\.onreb\.ai",
     r"vault\.chrisberno\.dev",
@@ -59,11 +61,41 @@ DENYLIST = [
     r"-----BEGIN [A-Z ]*PRIVATE KEY",
     r"gh[pousr]_[A-Za-z0-9]{20,}",
     r"github_pat_",
+    r"hub\.onreb\.ai",
+    r"\.tn\.onreb\.ai",
+    r"100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}",
+    r"xox[abposr]-",
+    r"AKIA[0-9A-Z]{16}",
+    r"sk-ant-",
+    r"(?:password|passwd|secret|api[_-]?key|token)\s*[=:]",
+    r"[a-z0-9._%+\-]+@[a-z0-9\-]+(?:\.[a-z0-9\-]+)*\.[a-z]{2,}",
 ]
 DENY_RES = [re.compile(p, re.IGNORECASE) for p in DENYLIST]
 
+# Rules for space-split forms. They run only on the comparison copy with all
+# whitespace removed.
+NOSPACE_DENYLIST = [
+    r"onr-?\d+",
+    r"threadconnect",
+    r"connie",
+]
+NOSPACE_RES = [re.compile(p, re.IGNORECASE) for p in NOSPACE_DENYLIST]
+
 # Raw HTML or script-ish text refused in public text (feed text is plain text).
 HTML_DENY_RES = [re.compile(p) for p in (r"<script", r"javascript:", r"vbscript:", r"data:text/html")]
+
+# Look-alike letters mapped to Latin. Upper case is mapped before casefold (so
+# Greek capital Nu reads as n), lower case after.
+_LOOK_UPPER = {"\u0421": "c", "\u039d": "n"}
+_LOOK_LOWER = {
+    "\u0430": "a", "\u0435": "e", "\u043e": "o", "\u0440": "p", "\u0441": "c",
+    "\u0443": "y", "\u0445": "x", "\u0456": "i", "\u0458": "j", "\u0455": "s",
+    "\u0501": "d", "\u0578": "n", "\u03bd": "v", "\u03bf": "o", "\u03b1": "a",
+    "\u03b5": "e", "\u03b9": "i", "\u03ba": "k", "\u03c1": "p", "\u03c4": "t",
+    "\u03c5": "u",
+}
+_LOOK_UPPER_MAP = str.maketrans(_LOOK_UPPER)
+_LOOK_LOWER_MAP = str.maketrans(_LOOK_LOWER)
 
 
 def html_compare_copy(text):
@@ -71,6 +103,29 @@ def html_compare_copy(text):
     control (Cc) or format (Cf, zero-width) characters. Never published."""
     t = unicodedata.normalize("NFKC", text).lower()
     return "".join(c for c in t if not c.isspace() and unicodedata.category(c) not in ("Cc", "Cf"))
+
+
+def compare_copies(text):
+    """Return (norm, nospace): comparison copies for the denylist. Never published.
+
+    norm: HTML-unescaped twice, NFKC, upper-case look-alikes mapped, casefold, no
+    Cc/Cf characters or soft hyphens, lower-case look-alikes mapped to Latin, and
+    every dash-like character (Pd) turned into "-". nospace: norm with all
+    whitespace removed."""
+    t = html.unescape(html.unescape(text))
+    t = unicodedata.normalize("NFKC", t).translate(_LOOK_UPPER_MAP).casefold()
+    t = "".join(c for c in t if c != "\u00ad" and unicodedata.category(c) not in ("Cc", "Cf")
+                or c in "\t\n\r")
+    t = t.translate(_LOOK_LOWER_MAP)
+    t = "".join("-" if unicodedata.category(c) == "Pd" else c for c in t)
+    return t, "".join(c for c in t if not c.isspace())
+
+
+def has_forbidden_name(text):
+    """True if the text carries a forbidden name in any raw or normalised form."""
+    norm, nows = compare_copies(str(text))
+    raw = str(text).casefold()
+    return any(b in v for b in FORBIDDEN_NAMES for v in (raw, norm, nows))
 
 
 class GenError(Exception):
@@ -85,10 +140,8 @@ def load_allowlist():
 # ---------------------------------------------------------------- inputs
 
 def check_slug(value, what):
-    low = value.casefold()
-    for bad in FORBIDDEN_NAMES:
-        if bad in low:
-            raise GenError("refused: %s may not be or contain a Connie or ThreadConnect name" % what)
+    if has_forbidden_name(value):
+        raise GenError("refused: %s may not be or contain a Connie or ThreadConnect name" % what)
     if not SLUG_RE.match(value):
         raise GenError("refused: %s must match [a-z0-9][a-z0-9-]{0,39}" % what)
 
@@ -380,9 +433,13 @@ def validate_public(files, allow):
             if len(ids) != len(set(ids)):
                 errors.append("%s: duplicate item ids" % rel)
         for s in _strings(obj):
+            norm, nows = compare_copies(s)
             for n, rx in enumerate(DENY_RES):
-                if rx.search(s):
+                if rx.search(s) or rx.search(norm):
                     errors.append("%s: text matches denylist rule %d" % (rel, n + 1))
+            for n, rx in enumerate(NOSPACE_RES):
+                if rx.search(nows):
+                    errors.append("%s: text matches denylist rule %d" % (rel, len(DENY_RES) + n + 1))
             cmp_copy = html_compare_copy(s)
             for n, rx in enumerate(HTML_DENY_RES):
                 if rx.search(cmp_copy):
@@ -391,9 +448,12 @@ def validate_public(files, allow):
     for rel, obj in files.items():
         if rel != "index.json":
             meta = obj.get("_changelog", {})
-            names += [meta.get("project", ""), meta.get("pillar", "")]
+            names += [meta.get("project", ""), meta.get("pillar", ""), obj.get("title", "")]
+        else:
+            for pr in obj.get("projects", []):
+                names += [pr.get("project", ""), pr.get("pillar", ""), pr.get("title", "")]
     for n in names:
-        if any(b in str(n).casefold() for b in FORBIDDEN_NAMES):
+        if has_forbidden_name(n):
             errors.append("a project or pillar carries a forbidden name")
     return sorted(set(errors))
 

@@ -239,6 +239,101 @@ class TestFixtures(Base):
         self.assertEqual(self.items(), first)
 
 
+class TestHardenedDenylist(Base):
+    """CL-S2 B1/B2: look-alike, spaced and encoded forms, internal hosts and secrets."""
+
+    # Synthetic strings. Key-shaped values are obviously fake.
+    BAD = [
+        "\u0421onnie",                      # Cyrillic C
+        "Con\u200bnie",                     # zero-width space
+        "Con\u00adnie",                     # soft hyphen
+        "\uff23onnie",                      # fullwidth C
+        "Conn\u202eie",                    # bidi override
+        "Conn&#105;e",                      # HTML entity
+        "Conn&amp;#105;e",                  # double encoded
+        "Thread Connect",
+        "Thread\u00a0Connect",
+        "TC Connie Flex",
+        "ONR 123",
+        "ONR\u2011123",                     # non-breaking hyphen
+        "ONR\u2013123",                     # en dash
+        "hub.onreb.ai/#changelog",
+        "pi.tn.onreb.ai",
+        "x.tn.onreb.ai",
+        "100.97.62.115",
+        "100.64.0.1",
+        "100.127.255.254",
+        "vault\u200b.onreb.ai",
+        "xoxb-0000-fake",
+        "xoxp-0000-fake",
+        "AKIAFAKEFAKEFAKE1234",
+        "sk-ant-api03-fake",
+        "password=hunter2",
+        "api_key: fake",
+        "Token = fake",
+        "someone@example.test",
+        "\u0441\u043enn\u0456e",              # Cyrillic lookalikes
+        "C\u03bf\u039dnie",                     # Greek omicron, capital Nu
+    ]
+
+    def _bad(self, bad):
+        out = os.path.join(self.tmp, "o_%d" % self.n)
+        os.mkdir(out)
+        p = self.run_pub(entry(what="before %s after" % bad), out=out)
+        self.assert_refused(p)
+        self.assertEqual(self.listing(out), [])
+        for frag in (bad, "fake", "hunter2", "example.test", "onreb.ai"):
+            if frag in bad:
+                self.assertNotIn(frag, p.stdout + p.stderr)
+        return p
+
+    def test_b1_refusals(self):
+        for bad in self.BAD:
+            with self.subTest(repr(bad)):
+                self._bad(bad)
+
+    def test_b1_in_title(self):
+        for bad in ("Con\u200bnie", "Thread Connect", "ONR 123"):
+            with self.subTest(repr(bad)):
+                self.assert_refused(self.run_pub(entry(title="About " + bad)), [])
+
+    def test_b2_title_and_names(self):
+        for bad in ("Con\u200bnie x", "\u0421onnie", "Thread Connect"):
+            with self.subTest(repr(bad)):
+                feed = cg.project_feed("zz", "onreb", bad, [], "0123456")
+                errs = cg.validate_public({"onreb/zz.json": feed}, ALLOW)
+                self.assertTrue(errs)
+                self.assertNotIn(bad, " ".join(errs))
+        idx = {"projects": [{"project": "zz", "pillar": "onreb", "title": "Con\u200bnie x"}]}
+        self.assertTrue(cg.validate_public({"index.json": idx}, ALLOW))
+
+    def test_b2_slug_and_project_args(self):
+        for kw in ({"project": "con\u200bnie"}, {"project": "\u0441onnie"}, {"pillar": "thread\u200bconnect"}):
+            with self.subTest(kw):
+                self.assert_refused(self.run_pub(entry(), **kw), [])
+
+    def test_controls_still_publish(self):
+        txt = (entry(date="2026-01-03", title="Nodes lock",
+                     what="Locks cover API keys and agent connections. Version 4.1 ships on 100 nodes.",
+                     extra=["**Shipped:** See https://headvroom.com/docs and www.headvroom.com for more."])
+               + entry(date="2026-01-02", title="Economy of scale", what="Iconic nieces, a canonical conic, Annie."))
+        p = self.run_pub(txt)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(len(self.items()), 2)
+
+    def test_controls_urls_and_numbers(self):
+        for ok in ("https://headvroom.com/x", "100.200.1.1", "100.63.0.1", "99.97.62.115", "ONE 12", "on r"):
+            with self.subTest(ok):
+                out = os.path.join(self.tmp, "c_%d" % self.n)
+                os.mkdir(out)
+                self.assertEqual(self.run_pub(entry(what="see %s ok" % ok), out=out).returncode, 0)
+
+    def test_compare_copy_is_not_published(self):
+        txt = entry(what="Caf\u00e9 \u0441heck")
+        self.assertEqual(self.run_pub(txt).returncode, 0)
+        self.assertIn("\u0441heck", self.all_text())
+
+
 class TestRefusals(Base):
     def test_forbidden_names(self):
         for kw in ({"project": "connie"}, {"project": "ThreadConnect"}, {"pillar": "connie"},
