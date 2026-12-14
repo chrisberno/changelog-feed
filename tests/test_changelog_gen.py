@@ -274,6 +274,8 @@ class TestHardenedDenylist(Base):
         "someone@example.test",
         "\u0441\u043enn\u0456e",              # Cyrillic lookalikes
         "C\u03bf\u039dnie",                     # Greek omicron, capital Nu
+        "Conni\u0301e",                    # combining acute accent
+        "C\u00f6nnie",                      # precomposed o with diaeresis
     ]
 
     def _bad(self, bad):

@@ -108,12 +108,15 @@ def html_compare_copy(text):
 def compare_copies(text):
     """Return (norm, nospace): comparison copies for the denylist. Never published.
 
-    norm: HTML-unescaped twice, NFKC, upper-case look-alikes mapped, casefold, no
+    norm: HTML-unescaped twice, NFKC, combining marks dropped, upper-case look-alikes mapped, casefold, no
     Cc/Cf characters or soft hyphens, lower-case look-alikes mapped to Latin, and
     every dash-like character (Pd) turned into "-". nospace: norm with all
     whitespace removed."""
     t = html.unescape(html.unescape(text))
-    t = unicodedata.normalize("NFKC", t).translate(_LOOK_UPPER_MAP).casefold()
+    t = unicodedata.normalize("NFKC", t)
+    # drop combining marks (accents), so "Conni" + U+0301 + "e" compares as "connie"
+    t = "".join(c for c in unicodedata.normalize("NFKD", t) if unicodedata.category(c) != "Mn")
+    t = t.translate(_LOOK_UPPER_MAP).casefold()
     t = "".join(c for c in t if c != "\u00ad" and unicodedata.category(c) not in ("Cc", "Cf")
                 or c in "\t\n\r")
     t = t.translate(_LOOK_LOWER_MAP)
