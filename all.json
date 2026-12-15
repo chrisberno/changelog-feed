@@ -5,6 +5,20 @@
   "feed_url": "https://chrisberno.github.io/changelog-feed/all.json",
   "items": [
     {
+      "id": "headvroom:2026-12-15:the-front-door-is-finished",
+      "title": "The front door is finished",
+      "date_published": "2026-12-15T00:00:00Z",
+      "tags": [
+        "Website"
+      ],
+      "content_text": "You can request an invite or log in from the home page, and after signing out the page tells you so. Search engines get a sitemap, and a shared link shows a card. The site and the app now share one theme, one set of fonts and one spelling of the name. Privacy and Terms are still marked as drafts.",
+      "_changelog": {
+        "project": "headvroom",
+        "problem": "headvroom.com had a landing page, but no way to ask for an invite, no Log in on the page, nothing for search engines, and no word after signing out. The site and the app did not look like one product.",
+        "shipped": "You can request an invite or log in from the home page, and after signing out the page tells you so. Search engines get a sitemap, and a shared link shows a card. The site and the app now share one theme, one set of fonts and one spelling of the name. Privacy and Terms are still marked as drafts."
+      }
+    },
+    {
       "id": "headvroom:2026-12-14:the-first-card-on-the-labs-page",
       "title": "The first card on the labs page",
       "date_published": "2026-12-14T00:00:00Z",
