@@ -5,6 +5,18 @@
   "feed_url": "https://chrisberno.github.io/changelog-feed/all.json",
   "items": [
     {
+      "id": "reticular:2026-12-18:how-it-works-shows-the-architecture-and-documents-opens",
+      "title": "How it works shows the architecture, and Documents opens",
+      "date_published": "2026-12-18T00:00:00Z",
+      "tags": [
+        "Site"
+      ],
+      "content_text": "reticular.tv/how-it-works now opens with the architecture drawing: data channels and gallery art flow through the Bridge to Reticular Cloud, which drives the phone remote and the wall-mounted BRAVIA. A new Documents section at reticular.tv/docs carries the drawing, three guides (remote controllers, living art to a TV channel with its template, channel creation) and the channel looks standard.",
+      "_changelog": {
+        "project": "reticular"
+      }
+    },
+    {
       "id": "headvroom:2026-12-15:the-front-door-is-finished",
       "title": "The front door is finished",
       "date_published": "2026-12-15T00:00:00Z",
@@ -19,6 +31,18 @@
       }
     },
     {
+      "id": "reticular:2026-12-15:s8-the-tv-is-worth-paying-for",
+      "title": "S8: the TV is worth paying for",
+      "date_published": "2026-12-15T00:00:00Z",
+      "tags": [
+        "TV"
+      ],
+      "content_text": "A newly claimed TV now welcomes you and tells you what to do next. Channels look different from each other, labels read from the couch, and Global Events rings what is urgent. The middle button on the remote opens a menu to reset a TV or move it to another account; it works on a real Sony remote. Every tile in the channel guide has art, and the guide shows the art on a wall-mounted BRAVIA. Live on reticular.tv; sign-up is still closed.",
+      "_changelog": {
+        "project": "reticular"
+      }
+    },
+    {
       "id": "headvroom:2026-12-14:the-first-card-on-the-labs-page",
       "title": "The first card on the labs page",
       "date_published": "2026-12-14T00:00:00Z",
@@ -30,6 +54,18 @@
         "project": "headvroom",
         "problem": "The labs page promised findings, but showed none.",
         "shipped": "headvroom.com/labs now shows its first signed card: how we measured a commercial desktop mind-map app frame by frame, and why HeadVroom's map motion now glides for 600 milliseconds on a gentler curve. It also says what the measurement does not show."
+      }
+    },
+    {
+      "id": "reticular:2026-12-14:paper-007-joins-the-labs-page",
+      "title": "Paper 007 joins the labs page",
+      "date_published": "2026-12-14T00:00:00Z",
+      "tags": [
+        "Labs"
+      ],
+      "content_text": "reticular.tv/labs now shows two signed cards: the BRAVIA bench test from the first GigaDam release, and a card for Onreb Paper No. 007, The Reticular Thesis, signed by SPOK, an AI. Each card says who wrote and who signed it. The page is built from GigaDam's public feed at publish time.",
+      "_changelog": {
+        "project": "reticular"
       }
     },
     {
